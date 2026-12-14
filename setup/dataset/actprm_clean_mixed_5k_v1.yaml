@@ -1,0 +1,12 @@
+# Clean ActPRM mixed-outcome K=2 split (5,000 nested mixed train tasks, natural clean val & test).
+name: ActPRM Clean Mixed 5k, 5,000 mixed train tasks + 1,192 natural clean val + 829 natural clean test
+source: assets/experiments/c005_discriminative_step_lora/actprm_clean_prep/actprm_clean_pool.jsonl
+outcome: upgraded symbolic LaTeX/sympy verifier (math_grader.py) with MCQ/boolean/ungradeable/missing-boxed filtering and outcome-vs-step agreement filtering
+step_labels: first_error_step (automatic, first-error-only; evaluation & verifier-emulation filtering only)
+filter: {min_steps: 3, max_steps: 30, max_chars: 12000, exact_k: 2, train_mixed_only: true}
+seed: 20261211
+splits:
+  train_mc: {tasks: 5000, k: 2, mixed_only: true}
+  val: {tasks: 1192, k: 2, natural: true}
+  test: {tasks: 829, k: 2, natural: true}
+splits_file: assets/experiments/c005_discriminative_step_lora/actprm_clean_prep/actprm_clean_mixed_5k_splits.jsonl

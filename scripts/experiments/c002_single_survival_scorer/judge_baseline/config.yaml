@@ -1,0 +1,15 @@
+# Zero-shot Qwen3-8B judge of the first error step on the failed test traces of both datasets.
+setup:
+  dataset: [versaprm_rollouts_1000x8_v1, prm800k_auto_outcome_1500x8_v1]
+  model: qwen3_8b_judge_v1
+  metric: first_error_step_v1
+params:
+  # The evaluated traces are those the scorers are evaluated on: the failed test traces with a step label in these files.
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  modes: [direct, reasoning]
+  direct_tokens_per_forward: 24000        # padded tokens in one forward pass of the direct mode
+  reasoning_batch: 16
+  smoke_traces: 6                         # per dataset
+  smoke_max_new_tokens: 1024

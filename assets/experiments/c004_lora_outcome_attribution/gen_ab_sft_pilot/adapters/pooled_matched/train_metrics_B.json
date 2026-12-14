@@ -1,0 +1,78 @@
+{
+  "arm": "pooled_matched",
+  "side": "B",
+  "n_train": 1647,
+  "n_val_nll": 256,
+  "total_opt_steps": 155,
+  "grad_accum": 32,
+  "lora": {
+    "r": 16,
+    "alpha": 32,
+    "dropout": 0.05,
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "in_proj_qkv",
+      "in_proj_z",
+      "in_proj_a",
+      "in_proj_b",
+      "out_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "best_step": 93,
+  "best_val_nll": 0.1172478687825142,
+  "base_val_nll": 0.20423498672167123,
+  "final_val_nll": 0.11899192803048313,
+  "n_lora_layers": 248,
+  "n_trainable_params": 43278336,
+  "elapsed_s": 7445.122429847717,
+  "history": [
+    {
+      "step": 0,
+      "val_nll": 0.20423498672167123,
+      "train_loss": null,
+      "lr": 0.0,
+      "elapsed_s": 75.75305032730103
+    },
+    {
+      "step": 31,
+      "val_nll": 0.12276914774152199,
+      "train_loss": 0.13820176594890654,
+      "lr": 9.511710109953803e-05,
+      "elapsed_s": 1650.6189768314362
+    },
+    {
+      "step": 62,
+      "val_nll": 0.11879512933495069,
+      "train_loss": 0.11324302095454186,
+      "lr": 7.409042550545668e-05,
+      "elapsed_s": 3114.935494661331
+    },
+    {
+      "step": 93,
+      "val_nll": 0.1172478687825142,
+      "train_loss": 0.12193691951688379,
+      "lr": 4.498655797196586e-05,
+      "elapsed_s": 4557.496989488602
+    },
+    {
+      "step": 124,
+      "val_nll": 0.1196131097477069,
+      "train_loss": 0.09821866068523377,
+      "lr": 2.0119395021694674e-05,
+      "elapsed_s": 5998.433037996292
+    },
+    {
+      "step": 155,
+      "val_nll": 0.11899192803048313,
+      "train_loss": 0.10014893696643412,
+      "lr": 1.0010276164886145e-05,
+      "elapsed_s": 7443.579942703247
+    }
+  ]
+}

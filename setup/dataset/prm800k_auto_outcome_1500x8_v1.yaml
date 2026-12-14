@@ -1,0 +1,15 @@
+# PRM800K (GPT-4 solutions to MATH problems). Training and validation outcomes come from automatic answer
+# matching; the human step ratings are used only to evaluate on the official test split.
+# Frozen: used by the pilot runs of 2026-12-03. To change anything, copy to _v2.
+name: PRM800K, 1,500 training tasks x up to 8 solutions, automatic outcome
+source: data/lrm_traces/normalized/prm800k/data.jsonl   # link to ../failure-attribution-research/data
+outcome: metadata.pre_generated_answer matched to metadata.gold_answer (LaTeX normalisation, then sympy)
+step_labels: human first_error_step                     # evaluation only, official test split
+filter: {min_steps: 3, max_steps: 40, max_chars: 12000}
+seed: 20261203
+splits:
+  train_mc: {tasks: 1500, max_k: 8}                     # tasks of the official train split
+  val: {tasks: 300, max_k: 8}                           # disjoint tasks of the official train split
+  test: official test split, every trace that passes the filter
+splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+counts: {train_traces: 8301, train_pass: 804, train_mixed_tasks: 760, val_traces: 1637, test_traces: 2595, test_failed_with_label: 2013, test_failed_early: 1957}

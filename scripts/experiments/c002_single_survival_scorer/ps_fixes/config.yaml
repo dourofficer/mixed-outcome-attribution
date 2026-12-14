@@ -1,0 +1,16 @@
+# Prefix-supervised survival (per-step MLP, prompt prior): small prefix weights and the pair loss on the terminal survival.
+setup:
+  dataset: [versaprm_rollouts_1000x8_v1, prm800k_auto_outcome_1500x8_v1]
+  model: qwen3_8b_frozen_v1
+  metric: first_error_step_val_v1
+params:
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  smoke_embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/smoke/smoke_L27.npz
+  seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  epochs: 35                                   # maximum; early stopping with patience 7 on the validation outcome loss
+  gammas: [0.0, 0.02, 0.05, 0.1, 0.2, 0.5]     # weight of the mean prefix likelihood; 0 is the terminal likelihood
+  pairs: [none, mean_prefix, terminal]         # within-task pair loss: off, as in C001, on the terminal survival
+  pair_w: 0.5

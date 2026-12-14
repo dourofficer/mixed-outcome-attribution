@@ -1,0 +1,21 @@
+# Qwen3-8B as a training-time single-trace vs sibling-contrastive comparator for first-error pseudo-labeling.
+# Uses strictly binary trajectory outcomes (passing sibling text, no gold-answer text).
+name: Qwen3-8B, single-trace vs same-task sibling comparator
+path: /export/home3/thanhdo/hub/Qwen/Qwen3-8B
+dtype: bf16
+attn_implementation: flash_attention_2
+trace_format: '"Problem:\n{prompt}\n\n", then "Step {k}:\n{step}\n\n" per step'
+single_user_message: "The following is a problem and a step-by-step solution. The solution contains at least one error.\n\n{trace}Which step contains the first error? Answer with the number of the earliest incorrect step, in the form \"Step k.\""
+sibling_user_message: "The following is a problem, a verified correct reference solution, and an incorrect attempt to diagnose.\n\nProblem:\n{prompt}\n\nReference Solution (verified correct):\n{ref_steps}\nIncorrect Attempt (contains at least one error):\n{fail_steps}Compare the Incorrect Attempt against the Reference Solution (note that a different valid method is acceptable until an actual error occurs). Which step of the Incorrect Attempt contains its first error? Answer with the number of the earliest incorrect step in the Incorrect Attempt, in the form \"Step k.\""
+chat_template: the tokenizer's own, one user message, generation prompt added
+modes:
+  direct:
+    enable_thinking: false
+    answer_prefix: "Step"
+    candidate: " {k}"
+  reasoning:
+    enable_thinking: true
+    max_new_tokens: 2048
+    sampling: {do_sample: true, temperature: 0.6, top_p: 0.95, top_k: 20, seed: 0}
+    forced_answer: "\n</think>\n\nStep"
+    candidate: " {k}"

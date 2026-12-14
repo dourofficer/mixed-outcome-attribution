@@ -1,0 +1,103 @@
+setup:
+  dataset:
+    id: synthetic_planted_errors_v1
+    sha256: 83012342685e8096ae15cad05e22c4c10a829e5eb8144b50b4c9ccc221d64eda
+    content:
+      name: synthetic traces with a planted first error
+      dim: 32
+      splits:
+        train_mc:
+          tasks: 1000
+          k: 8
+        val:
+          tasks: 250
+          k: 8
+        test:
+          tasks: 250
+          k: 8
+      steps:
+        min: 4
+        max: 12
+      task_difficulty: standard normal; visible in the prompt state and, weaker, in
+        every step state
+      hazard: sigmoid(bias + difficulty) per step, the same for every step of a task;
+        a trace passes if and only if no step errs
+      bias: solved so that the pass rate over the population equals the condition's
+        pass rate
+      state: h_t = 0.7 * h_{t-1} + unit Gaussian noise + signals
+      signals:
+        difficulty_prompt: 1.0
+        difficulty_step: 0.5
+        error: 2.0
+        carry: 1.0
+        reveal: condition
+      step_labels: the planted first error step; steps after it are not labelled
+      conditions:
+        pass10:
+          pass_rate: 0.1
+          reveal: 0.0
+        pass50:
+          pass_rate: 0.5
+          reveal: 0.0
+        pass10_reveal:
+          pass_rate: 0.1
+          reveal: 3.0
+        pass50_reveal:
+          pass_rate: 0.5
+          reveal: 3.0
+  metric:
+    id: first_error_step_v1
+    sha256: a42e3716c539f9b6a5fe7c8300de194a21dfefbecf15e4cb43d49d067d74808f
+    content:
+      name: first-error localisation, all and early failed traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed test trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+params:
+  seeds:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  epochs: 35
+  n_jobs: 20
+  models:
+    terminal:
+      factorised: false
+      gamma: 0.0
+      use_prior: false
+      lam_sparse: 0.05
+    prefix:
+      factorised: false
+      gamma: 0.5
+      use_prior: true
+    factorised_old:
+      factorised: true
+      gamma: 0.5
+      use_prior: true
+    factorised_v2_g0.5:
+      factorised: true
+      gamma: 0.5
+      use_prior: true
+      anchor_prompt: true
+      balance_outcomes: true
+      lam_sparse: 0.05
+    factorised_v2_g1:
+      factorised: true
+      gamma: 1.0
+      use_prior: true
+      anchor_prompt: true
+      balance_outcomes: true
+      lam_sparse: 0.05

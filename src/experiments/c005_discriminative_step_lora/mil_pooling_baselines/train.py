@@ -1,0 +1,769 @@
+"""C005 MIL Pooling Baselines: M1 Mean, M2 Hard-Min, M3 Smooth-Min LSE, M4 Gated-Attn ABMIL.
+
+All 4 arms train on the exact same Block A 5k mixed ActPRM (10,000 traces, 16-pair = 32-trace batch order,
+seed=20261209, 312 opt steps) with binary outcome BCE only (zero extra pair/match terms) as direct 1-to-1
+controls against A2 (L_surv) to justify both survival training and the ordered first-error posterior readout.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.distributed as dist
+import torch.nn.functional as F
+import yaml
+from tqdm import tqdm
+from transformers import AutoModelForCausalLM, AutoTokenizer
+
+from src.experiments.c005_discriminative_step_lora.gate2_clean_actprm.score import (
+    load_clean_gate2_eval_datasets,
+)
+from src.experiments.c005_discriminative_step_lora.gate2_clean_actprm.train import (
+    build_clean_mixed_pairs,
+)
+from src.experiments.c005_discriminative_step_lora.mil_pooling_baselines.heads import (
+    MIL_ARMS,
+    aggregate_step_logits_mil,
+    build_mil_head,
+    compute_all_readouts_from_record,
+    mil_forward_and_loss,
+    save_mil_ckpt,
+)
+from src.utils.gen_ab_lora import EncodedTrace, format_and_encode_trace, inject_lora, set_active_adapter
+from src.utils.outcome_core import binary_auroc, eval_scores_all_and_early
+from src.utils.processbench_eval import (
+    calibrate_error_threshold,
+    calibrate_youden_threshold,
+    eval_processbench_f1,
+    eval_processbench_localization,
+)
+from src.utils.step_value_lora import (
+    broadcast_params_cpu,
+    cleanup_distributed,
+    extract_batch_step_hidden,
+    init_distributed,
+    pack_encoded_batches,
+    step_logit_diagnostics,
+    sync_gradients_cpu,
+)
+
+DIAG_EVAL_SPLITS = ("actprm_clean_val", "actprm_clean_test", "prm800k_test", "processbench_test")
+
+
+def _load_jsonl(path: Path) -> list[dict]:
+    with path.open("r", encoding="utf-8") as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
+def _get_hidden_size(model: torch.nn.Module) -> int:
+    cfg = model.config
+    if hasattr(cfg, "hidden_size"):
+        return int(cfg.hidden_size)
+    if hasattr(cfg, "text_config") and hasattr(cfg.text_config, "hidden_size"):
+        return int(cfg.text_config.hidden_size)
+    raise AttributeError("Cannot determine hidden_size from model config")
+
+
+def _cosine_lr_mult(step: int, total_steps: int, warmup_steps: int) -> float:
+    if step < warmup_steps:
+        return float(step + 1) / float(max(1, warmup_steps))
+    prog = float(step - warmup_steps) / float(max(1, total_steps - warmup_steps))
+    return 0.1 + 0.9 * 0.5 * (1.0 + math.cos(math.pi * min(1.0, max(0.0, prog))))
+
+
+def _safe_float(v: float) -> float:
+    return float(v) if math.isfinite(float(v)) else float("nan")
+
+
+def _reduce_step_stats(local_vec: list[float], world_size: int) -> list[float]:
+    t = torch.tensor(local_vec, dtype=torch.float64)
+    if world_size > 1 and dist.is_initialized():
+        dist.all_reduce(t, op=dist.ReduceOp.SUM)
+    return t.tolist()
+
+
+def _pos_logit_profile(rows: list[dict], scored: dict[str, dict]) -> dict[str, float]:
+    firsts, mids, lasts = [], [], []
+    for r in rows:
+        z = scored[str(r["id"])]["validity_logits"]
+        if len(z) >= 3:
+            firsts.append(float(z[0]))
+            mids.append(float(np.mean(z[1:-1])))
+            lasts.append(float(z[-1]))
+    return {
+        "first": round(float(np.mean(firsts)), 3) if firsts else float("nan"),
+        "mid": round(float(np.mean(mids)), 3) if mids else float("nan"),
+        "last": round(float(np.mean(lasts)), 3) if lasts else float("nan"),
+    }
+
+
+def _outcome_metrics_from_bag_logits(rows: list[dict], scored: dict[str, dict]) -> dict[str, float]:
+    ys = np.array([int(r["outcome_y"]) for r in rows], dtype=np.int64)
+    logits = np.array([float(scored[str(r["id"])]["bag_logit"]) for r in rows], dtype=np.float64)
+    probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -40.0, 40.0)))
+    bce = float(
+        F.binary_cross_entropy_with_logits(
+            torch.tensor(logits, dtype=torch.float32),
+            torch.tensor(ys, dtype=torch.float32),
+        ).item()
+    )
+    has_both = bool(ys.sum() > 0 and ys.sum() < len(ys))
+    auroc = float(binary_auroc(ys, logits)) if has_both else float("nan")
+    acc05 = float(np.mean((logits >= 0.0).astype(np.int64) == ys)) if len(ys) else float("nan")
+    out = {
+        "outcome_auroc": auroc,
+        "bce": bce,
+        "outcome_acc_05": acc05,
+        "p_pass_pos_mean": float(np.mean(probs[ys == 1])) if np.any(ys == 1) else float("nan"),
+        "p_pass_neg_mean": float(np.mean(probs[ys == 0])) if np.any(ys == 0) else float("nan"),
+    }
+    if has_both:
+        is_err = 1 - ys
+        err_score = -logits
+        thr_y = float(calibrate_youden_threshold(err_score, is_err))
+        thr_r = float(calibrate_error_threshold(err_score, is_err))
+        pred_err = (err_score >= thr_y).astype(np.int64)
+        tpr = float(np.mean(pred_err[is_err == 1] == 1))
+        tnr = float(np.mean(pred_err[is_err == 0] == 0))
+        out["thr_youden"] = thr_y
+        out["thr_rawf1"] = thr_r
+        out["bal_acc_youden"] = 0.5 * (tpr + tnr)
+    else:
+        out["thr_youden"] = float("nan")
+        out["thr_rawf1"] = float("nan")
+        out["bal_acc_youden"] = float("nan")
+    return out
+
+
+def _eval_readouts_on_failed(rows: list[dict], scored: dict[str, dict]) -> dict[str, dict]:
+    fail_rows = [r for r in rows if int(r["outcome_y"]) == 0 and int(r["first_error_step"]) >= 0]
+    fe = np.array([int(r["first_error_step"]) for r in fail_rows], dtype=np.int64)
+    lens = np.array([len(r["steps"]) for r in fail_rows], dtype=np.int64)
+    ems = [np.arange(L) == f for f, L in zip(fe, lens)]
+    if not fail_rows:
+        return {}
+    sample_keys = list(compute_all_readouts_from_record(scored[str(fail_rows[0]["id"])]).keys())
+    by_ro: dict[str, list[np.ndarray]] = {k: [] for k in sample_keys}
+    for r in fail_rows:
+        ro = compute_all_readouts_from_record(scored[str(r["id"])])
+        for k in sample_keys:
+            by_ro[k].append(ro[k])
+    out: dict[str, dict] = {}
+    for k, sc_list in by_ro.items():
+        res = eval_scores_all_and_early(sc_list, fe, lens, ems)
+        out[k] = {
+            "step1": _safe_float(res["all"]["step1"]),
+            "step1_early": _safe_float(res["early"]["step1"]),
+            "step1_pm1": _safe_float(res["all"]["step1_pm1"]),
+            "mrr": _safe_float(res["all"]["mrr"]),
+            "auroc_1st": _safe_float(res["all"]["auroc_1st"]),
+            "offset": _safe_float(res["all"]["offset"]),
+        }
+    return out
+
+
+def summarize_mil_eval_diagnostics(
+    eval_datasets: dict[str, list[dict]],
+    scored_by_split: dict[str, dict[str, dict]],
+) -> dict:
+    out: dict = {}
+
+    val_rows = eval_datasets["actprm_clean_val"]
+    val_sc = scored_by_split["actprm_clean_val"]
+    val_oc = _outcome_metrics_from_bag_logits(val_rows, val_sc)
+    val_ro = _eval_readouts_on_failed(val_rows, val_sc)
+    out["actprm_clean_val"] = {
+        **val_oc,
+        "n_total": len(val_rows),
+        "readouts": val_ro,
+        "logit_profile": _pos_logit_profile(val_rows, val_sc),
+        "diagnostics": step_logit_diagnostics(val_rows, val_sc, is_pb=False),
+    }
+    out["val_outcome_auroc"] = float(val_oc["outcome_auroc"])
+    out["val_bce"] = float(val_oc["bce"])
+
+    for sname in ("actprm_clean_test", "prm800k_test"):
+        rows = eval_datasets[sname]
+        sc = scored_by_split[sname]
+        oc = _outcome_metrics_from_bag_logits(rows, sc)
+        ro = _eval_readouts_on_failed(rows, sc)
+        out[sname] = {
+            "n_total": len(rows),
+            "outcome_auroc": _safe_float(oc["outcome_auroc"]),
+            "bce": _safe_float(oc["bce"]),
+            "outcome_acc_05": _safe_float(oc["outcome_acc_05"]),
+            "readouts": ro,
+            "logit_profile": _pos_logit_profile(rows, sc),
+            "diagnostics": step_logit_diagnostics(rows, sc, is_pb=False),
+        }
+
+    pb_rows = eval_datasets["processbench_test"]
+    pb_sc = scored_by_split["processbench_test"]
+    sample_keys = list(compute_all_readouts_from_record(pb_sc[str(pb_rows[0]["id"])]).keys())
+    pb_by_ro: dict[str, list[np.ndarray]] = {k: [] for k in sample_keys}
+    pb_err_traj: list[float] = []
+    for r in pb_rows:
+        rec = pb_sc[str(r["id"])]
+        ro = compute_all_readouts_from_record(rec)
+        for k in sample_keys:
+            pb_by_ro[k].append(ro[k])
+        pb_err_traj.append(-float(rec["bag_logit"]))
+
+    pb_loc = {k: _safe_float(eval_processbench_localization(pb_rows, sc_list)["overall"]["step1"]) for k, sc_list in pb_by_ro.items()}
+    primary_ro = "abmil_signed" if "abmil_signed" in pb_by_ro else "neg_logit"
+    pb_f1_y = eval_processbench_f1(
+        pb_rows, pb_by_ro[primary_ro], threshold=float(val_oc["thr_youden"]), traj_scores=pb_err_traj, mode="argmax_if_above"
+    )
+    out["processbench_test"] = {
+        "n_total": len(pb_rows),
+        "loc_step1_by_readout": pb_loc,
+        "f1_youden": _safe_float(pb_f1_y["macro_f1"]["f1"]),
+        "logit_profile": _pos_logit_profile(pb_rows, pb_sc),
+    }
+    return out
+
+
+@torch.no_grad()
+def evaluate_mil_distributed(
+    arm: str,
+    model: torch.nn.Module,
+    head: torch.nn.Module,
+    eval_datasets: dict[str, list[dict]],
+    eval_enc_by_id: dict[str, EncodedTrace],
+    kappa: float,
+    device: torch.device,
+    rank: int,
+    world_size: int,
+    *,
+    pad_token_id: int = 0,
+    max_eval_tokens: int = 8192,
+    max_eval_bs: int = 16,
+) -> dict:
+    model.eval()
+    head.eval()
+    t_ev = time.time()
+
+    unique_ids: list[str] = []
+    seen: set[str] = set()
+    for sname in DIAG_EVAL_SPLITS:
+        for r in eval_datasets[sname]:
+            rid = str(r["id"])
+            if rid not in seen:
+                seen.add(rid)
+                unique_ids.append(rid)
+    unique_ids.sort(key=lambda rid: len(eval_enc_by_id[rid].input_ids))
+
+    local_ids = unique_ids[rank::world_size]
+    local_encs = [eval_enc_by_id[rid] for rid in local_ids]
+    batches = pack_encoded_batches(local_encs, max_tokens=max_eval_tokens, max_bs=max_eval_bs)
+
+    local_scored: list[dict] = []
+    for b_idx in batches:
+        b_res = extract_batch_step_hidden(
+            model, [local_encs[i] for i in b_idx], device, pad_token_id=pad_token_id
+        )
+        for i_loc, (_, s_hid, s_valid) in zip(b_idx, b_res):
+            rid = local_ids[i_loc]
+            enc = local_encs[i_loc]
+            vmask = torch.tensor(s_valid, dtype=torch.bool, device=device)
+            if arm == "m4_mil_abmil":
+                out = head(s_hid, valid_mask=vmask)
+                rec = {
+                    "id": rid,
+                    "validity_logits": [float(v) for v in out["inst_logits"].detach().cpu().tolist()],
+                    "bag_logit": float(out["bag_logit"].detach().cpu().item()),
+                    "attn_weights": [float(v) for v in out["attn_weights"].detach().cpu().tolist()],
+                    "signed_attn": [float(v) for v in out["signed_attn"].detach().cpu().tolist()],
+                    "step_valid": list(s_valid),
+                    "step_tok_lens": [int(e - s) for s, e in enc.step_spans],
+                }
+            else:
+                z = head(s_hid)
+                bag_logit = aggregate_step_logits_mil(z, arm, valid_mask=vmask, kappa=kappa)
+                rec = {
+                    "id": rid,
+                    "validity_logits": [float(v) for v in z.detach().cpu().tolist()],
+                    "bag_logit": float(bag_logit.detach().cpu().item()),
+                    "step_valid": list(s_valid),
+                    "step_tok_lens": [int(e - s) for s, e in enc.step_spans],
+                }
+            local_scored.append(rec)
+
+    if world_size > 1 and dist.is_initialized():
+        gathered: list[list[dict]] = [None] * world_size  # type: ignore[list-item]
+        dist.all_gather_object(gathered, local_scored)
+        all_scored = [rec for sub in gathered for rec in sub]
+    else:
+        all_scored = local_scored
+
+    summary_holder: list[dict | None] = [None]
+    if rank == 0:
+        by_id = {rec["id"]: rec for rec in all_scored}
+        scored_by_split = {
+            sname: {str(r["id"]): by_id[str(r["id"])] for r in eval_datasets[sname]}
+            for sname in DIAG_EVAL_SPLITS
+        }
+        ev = summarize_mil_eval_diagnostics(eval_datasets, scored_by_split)
+        ev["eval_sec"] = round(time.time() - t_ev, 2)
+        summary_holder[0] = ev
+
+    if world_size > 1 and dist.is_initialized():
+        scalars = (
+            [float(summary_holder[0]["val_outcome_auroc"]), float(summary_holder[0]["val_bce"])]
+            if rank == 0
+            else [0.0, 0.0]
+        )
+        dist.broadcast_object_list(scalars, src=0)
+        if rank != 0:
+            return {"val_outcome_auroc": scalars[0], "val_bce": scalars[1]}
+    assert summary_holder[0] is not None
+    return summary_holder[0]
+
+
+def _format_eval_log(arm: str, opt_step: int, total_steps: int, elapsed_min: float, ev: dict, tag: str) -> str:
+    v = ev["actprm_clean_val"]
+    ac = ev["actprm_clean_test"]
+    pr = ev["prm800k_test"]
+    pb = ev["processbench_test"]
+    ac_r = ac["readouts"]
+    pr_r = pr["readouts"]
+    pb_r = pb["loc_step1_by_readout"]
+    extra = ""
+    if "abmil_attn" in ac_r:
+        extra = (
+            f" | abmil_attn={ac_r['abmil_attn']['step1']:.3f}/{pr_r['abmil_attn']['step1']:.3f}/{pb_r['abmil_attn']:.3f}"
+            f" signed={ac_r['abmil_signed']['step1']:.3f}/{pr_r['abmil_signed']['step1']:.3f}/{pb_r['abmil_signed']:.3f}"
+        )
+    return (
+        f"[{arm}] EVAL step {opt_step}/{total_steps} ({elapsed_min:.1f}m, eval={ev['eval_sec']:.0f}s){tag}\n"
+        f"  val_clean : auroc={v['outcome_auroc']:.4f} bce={v['bce']:.4f} acc05={v['outcome_acc_05']:.3f}\n"
+        f"  test_clean: negz={ac_r['neg_logit']['step1']:.3f} drop={ac_r['prob_drop']['step1']:.3f} "
+        f"post={ac_r['first_error_post']['step1']:.3f} (auroc1={ac_r['neg_logit']['auroc_1st']:.3f}/{ac_r['first_error_post']['auroc_1st']:.3f} "
+        f"off={ac_r['neg_logit']['offset']:+.2f}/{ac_r['first_error_post']['offset']:+.2f})\n"
+        f"  ood       : prm negz={pr_r['neg_logit']['step1']:.3f} drop={pr_r['prob_drop']['step1']:.3f} post={pr_r['first_error_post']['step1']:.3f} | "
+        f"pb negz={pb_r['neg_logit']:.3f} drop={pb_r['prob_drop']:.3f} post={pb_r['first_error_post']:.3f} f1={pb['f1_youden']:.3f}{extra}"
+    )
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--config", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--arm", choices=MIL_ARMS, required=True)
+    ap.add_argument("--smoke", action="store_true")
+    args = ap.parse_args()
+
+    rank, world_size, _, device = init_distributed()
+    is_main = rank == 0
+    try:
+        cfg = yaml.safe_load(args.config.read_text())
+        params = cfg["params"]
+        ms = cfg["setup"]["model"]["content"]
+        by_id = {d["id"]: d["content"] for d in cfg["setup"]["dataset"]}
+        max_seq_len = int(ms["max_seq_len"])
+
+        ckpt_dir = args.out / "checkpoints" / args.arm
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        if (
+            (ckpt_dir / "train_metrics.json").exists()
+            and (ckpt_dir / "ckpt_end.pt").exists()
+            and (ckpt_dir / "ckpt_best_auroc.pt").exists()
+        ):
+            if is_main:
+                print(f"[{args.arm}] already trained, skipping", flush=True)
+            return 0
+
+        seed = int(params["seed"])
+        random.seed(seed)
+        np.random.seed(seed)
+        torch.manual_seed(seed)
+        if torch.cuda.is_available():
+            torch.cuda.manual_seed_all(seed)
+
+        clean_rows = _load_jsonl(Path(by_id["actprm_clean_mixed_5k_v1"]["splits_file"]))
+        train_rows = [r for r in clean_rows if r["split"] == "train_mc"]
+        train_pairs = build_clean_mixed_pairs(train_rows)
+        if args.smoke:
+            train_pairs = train_pairs[: int(params["smoke_train_pairs"])]
+
+        all_eval = load_clean_gate2_eval_datasets(
+            cfg, smoke=args.smoke, smoke_eval_n=int(params["smoke_eval_traces"])
+        )
+        eval_datasets = {k: all_eval[k] for k in DIAG_EVAL_SPLITS}
+
+        tok = AutoTokenizer.from_pretrained(ms["model_path"], use_fast=True)
+        pad_token_id = int(tok.pad_token_id if tok.pad_token_id is not None else (tok.eos_token_id or 0))
+        max_train_tokens = int(params.get("max_train_tokens", 6144))
+        max_train_bs = int(params.get("max_train_bs", 8))
+        max_eval_tokens = int(params.get("max_eval_tokens", 8192))
+        max_eval_bs = int(params.get("max_eval_bs", 16))
+
+        train_enc_by_id: dict[str, EncodedTrace] = {}
+        for r in [p for p, _ in train_pairs] + [n for _, n in train_pairs]:
+            rid = str(r["id"])
+            if rid not in train_enc_by_id:
+                train_enc_by_id[rid] = format_and_encode_trace(
+                    r["prompt"], r["steps"], tok, max_seq_len=max_seq_len, append_eos=False
+                )
+        pair_items = [(train_enc_by_id[str(p["id"])], train_enc_by_id[str(n["id"])]) for p, n in train_pairs]
+
+        eval_enc_by_id: dict[str, EncodedTrace] = {}
+        for sname in DIAG_EVAL_SPLITS:
+            for r in eval_datasets[sname]:
+                rid = str(r["id"])
+                if rid not in eval_enc_by_id:
+                    eval_enc_by_id[rid] = format_and_encode_trace(
+                        r["prompt"], r["steps"], tok, max_seq_len=max_seq_len, append_eos=False
+                    )
+
+        load_kwargs: dict = {"dtype": torch.bfloat16}
+        if device.type == "cuda":
+            try:
+                import flash_attn  # noqa: F401
+                load_kwargs["attn_implementation"] = "flash_attention_2"
+            except ImportError:
+                pass
+        model = AutoModelForCausalLM.from_pretrained(ms["model_path"], **load_kwargs)
+        hidden_size = _get_hidden_size(model)
+        if hasattr(model, "lm_head"):
+            del model.lm_head
+        if hasattr(model.model, "gradient_checkpointing_enable"):
+            model.model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        if hasattr(model, "enable_input_require_grads"):
+            model.enable_input_require_grads()
+
+        lora_cfg = ms["lora"]
+        inject_lora(
+            model,
+            target_modules=lora_cfg["target_modules"],
+            r=int(lora_cfg["r"]),
+            alpha=float(lora_cfg["alpha"]),
+            dropout=float(lora_cfg["dropout"]),
+            adapter_names=("step",),
+        )
+        set_active_adapter(model, "step", trainable=True)
+        model.to(device)
+
+        head = build_mil_head(
+            args.arm,
+            hidden_size=hidden_size,
+            init_bias=float(params["init_bias"]),
+            abmil_attn_dim=int(params["abmil_attn_dim"]),
+        ).to(device)
+
+        lora_params = [p for p in model.parameters() if p.requires_grad]
+        head_params = list(head.parameters())
+        all_params = lora_params + head_params
+        broadcast_params_cpu(all_params, world_size)
+
+        batch_pairs = int(params["smoke_batch_pairs"] if args.smoke else params["batch_pairs"])
+        total_opt_steps = int(params["smoke_opt_steps"]) if args.smoke else max(1, len(pair_items) // batch_pairs)
+        warmup_steps = max(1, int(round(total_opt_steps * float(params["warmup_ratio"]))))
+        num_evals = int(params["num_evals_per_epoch"])
+        eval_every = 1 if args.smoke else max(1, total_opt_steps // max(1, num_evals))
+        log_every = 1 if args.smoke else int(params.get("log_every_steps", 10))
+        kappa = float(params["softmin_kappa"])
+
+        base_lr_lora = float(params["lr_lora"])
+        base_lr_head = float(params["lr_head"])
+        opt = torch.optim.AdamW(
+            [
+                {"params": lora_params, "lr": base_lr_lora, "weight_decay": float(params["weight_decay"])},
+                {"params": head_params, "lr": base_lr_head, "weight_decay": float(params["weight_decay"])},
+            ]
+        )
+
+        steps_log_path = ckpt_dir / "train_steps.jsonl"
+        eval_log_path = ckpt_dir / "eval_history.jsonl"
+        if is_main:
+            steps_log_path.write_text("", encoding="utf-8")
+            eval_log_path.write_text("", encoding="utf-8")
+
+        ev0 = evaluate_mil_distributed(
+            args.arm,
+            model,
+            head,
+            eval_datasets,
+            eval_enc_by_id,
+            kappa,
+            device,
+            rank,
+            world_size,
+            pad_token_id=pad_token_id,
+            max_eval_tokens=max_eval_tokens,
+            max_eval_bs=max_eval_bs,
+        )
+        best_auroc = float(ev0["val_outcome_auroc"])
+        best_auroc_step = 0
+        best_bce = float(ev0["val_bce"])
+        best_bce_step = 0
+        history: list[dict] = []
+        if is_main:
+            rec0 = {"opt_step": 0, "epoch_frac": 0.0, "elapsed_min": 0.0, **ev0}
+            history.append(rec0)
+            with eval_log_path.open("a", encoding="utf-8") as ef:
+                ef.write(json.dumps(rec0) + "\n")
+            print(
+                f"[{args.arm}] pairs={len(pair_items)} ({len(pair_items)*2} traces) "
+                f"steps={total_opt_steps} batch_pairs={batch_pairs} eval_every={eval_every} "
+                f"init_bias={params['init_bias']} kappa={kappa}",
+                flush=True,
+            )
+            print(_format_eval_log(args.arm, 0, total_opt_steps, 0.0, ev0, " *INIT*"), flush=True)
+            save_mil_ckpt(
+                model,
+                head,
+                "step",
+                args.arm,
+                ckpt_dir / "ckpt_best_auroc.pt",
+                metadata={"opt_step": 0, "val_outcome_auroc": best_auroc, "val_bce": best_bce},
+            )
+
+        rng = random.Random(seed)
+        pr_order: list[int] = []
+        pr_ptr = 0
+
+        def _next_pairs() -> list[tuple[EncodedTrace, EncodedTrace]]:
+            nonlocal pr_order, pr_ptr
+            out_p = []
+            while len(out_p) < batch_pairs:
+                if pr_ptr >= len(pr_order):
+                    pr_order = list(range(len(pair_items)))
+                    rng.shuffle(pr_order)
+                    pr_ptr = 0
+                take = min(batch_pairs - len(out_p), len(pr_order) - pr_ptr)
+                out_p.extend(pair_items[i] for i in pr_order[pr_ptr : pr_ptr + take])
+                pr_ptr += take
+            return out_p
+
+        t0 = time.time()
+        model.train()
+        head.train()
+        pbar = tqdm(range(1, total_opt_steps + 1), desc=args.arm, disable=not is_main)
+        for opt_step in pbar:
+            t_step = time.time()
+            lr_mult = _cosine_lr_mult(opt_step - 1, total_opt_steps, warmup_steps)
+            cur_lr_lora = base_lr_lora * lr_mult
+            cur_lr_head = base_lr_head * lr_mult
+            opt.param_groups[0]["lr"] = cur_lr_lora
+            opt.param_groups[1]["lr"] = cur_lr_head
+            opt.zero_grad(set_to_none=True)
+
+            pr_batch = _next_pairs()
+            local_pr = [item for idx, item in enumerate(pr_batch) if (idx % world_size) == rank]
+            tr_scale = float(world_size) / float(2 * len(pr_batch))
+
+            loss_pos_sum = 0.0
+            loss_neg_sum = 0.0
+            n_pos_loc = 0.0
+            n_neg_loc = 0.0
+            tr_acc_correct = 0.0
+            tr_acc_total = 0.0
+            s_pos_sum = 0.0
+            s_neg_sum = 0.0
+            z_neg_first_sum = 0.0
+            z_neg_mid_sum = 0.0
+            z_neg_last_sum = 0.0
+            z_neg_prof_cnt = 0.0
+
+            if local_pr:
+                tr_encs: list[EncodedTrace] = []
+                tr_ys: list[float] = []
+                for enc_pos, enc_neg in local_pr:
+                    tr_encs.append(enc_pos)
+                    tr_ys.append(1.0)
+                    tr_encs.append(enc_neg)
+                    tr_ys.append(0.0)
+                for b_idx in pack_encoded_batches(tr_encs, max_tokens=max_train_tokens, max_bs=max_train_bs):
+                    b_res = extract_batch_step_hidden(
+                        model, [tr_encs[i] for i in b_idx], device, pad_token_id=pad_token_id
+                    )
+                    batch_loss = torch.zeros((), dtype=torch.float32, device=device)
+                    for i_tr, (_, s_hid, s_valid) in zip(b_idx, b_res):
+                        y_val = tr_ys[i_tr]
+                        vmask = torch.tensor(s_valid, dtype=torch.bool, device=device)
+                        out = mil_forward_and_loss(
+                            args.arm, head, s_hid, y_val, valid_mask=vmask, kappa=kappa
+                        )
+                        batch_loss = batch_loss + out["loss"] * tr_scale
+
+                        l_val = float(out["loss"].detach().item())
+                        s_val = float(out["bag_logit"].detach().item())
+                        z_det = out["step_logits"].detach().float()
+                        z_v = z_det[vmask] if bool(vmask.any().item()) else z_det
+                        tr_acc_total += 1.0
+                        if y_val > 0.5:
+                            loss_pos_sum += l_val
+                            n_pos_loc += 1.0
+                            s_pos_sum += s_val
+                            tr_acc_correct += float(s_val >= 0.0)
+                        else:
+                            loss_neg_sum += l_val
+                            n_neg_loc += 1.0
+                            s_neg_sum += s_val
+                            tr_acc_correct += float(s_val < 0.0)
+                            if z_v.numel() >= 3:
+                                z_neg_first_sum += float(z_v[0].item())
+                                z_neg_mid_sum += float(z_v[1:-1].mean().item())
+                                z_neg_last_sum += float(z_v[-1].item())
+                                z_neg_prof_cnt += 1.0
+                    batch_loss.backward()
+
+            sync_gradients_cpu(all_params, world_size)
+            max_gn = float(params["max_grad_norm"])
+            grad_norm = float(torch.nn.utils.clip_grad_norm_(all_params, max_gn).item())
+            opt.step()
+
+            g = _reduce_step_stats(
+                [
+                    loss_pos_sum,
+                    loss_neg_sum,
+                    n_pos_loc,
+                    n_neg_loc,
+                    tr_acc_correct,
+                    tr_acc_total,
+                    s_pos_sum,
+                    s_neg_sum,
+                    z_neg_first_sum,
+                    z_neg_mid_sum,
+                    z_neg_last_sum,
+                    z_neg_prof_cnt,
+                ],
+                world_size,
+            )
+
+            if is_main:
+                l_pos = g[0] / max(1.0, g[2])
+                l_neg = g[1] / max(1.0, g[3])
+                l_tot = 0.5 * (l_pos + l_neg)
+                tr_acc = g[4] / max(1.0, g[5])
+                s_pos_m = g[6] / max(1.0, g[2])
+                s_neg_m = g[7] / max(1.0, g[3])
+                zn_f = (g[8] / g[11]) if g[11] > 0 else float("nan")
+                zn_m = (g[9] / g[11]) if g[11] > 0 else float("nan")
+                zn_l = (g[10] / g[11]) if g[11] > 0 else float("nan")
+
+                step_rec = {
+                    "opt_step": opt_step,
+                    "epoch_frac": round(opt_step / float(total_opt_steps), 4),
+                    "elapsed_min": round((time.time() - t0) / 60.0, 3),
+                    "step_sec": round(time.time() - t_step, 2),
+                    "peak_vram_gb": round(torch.cuda.max_memory_allocated(device) / 1e9, 2) if device.type == "cuda" else 0.0,
+                    "lr_lora": cur_lr_lora,
+                    "lr_head": cur_lr_head,
+                    "grad_norm": round(grad_norm, 4),
+                    "grad_clipped": int(grad_norm > max_gn),
+                    "total_loss": round(l_tot, 5),
+                    "bce_pos": round(l_pos, 5),
+                    "bce_neg": round(l_neg, 5),
+                    "bag_logit_pos": round(s_pos_m, 4),
+                    "bag_logit_neg": round(s_neg_m, 4),
+                    "z_neg_first": round(zn_f, 3) if math.isfinite(zn_f) else float("nan"),
+                    "z_neg_mid": round(zn_m, 3) if math.isfinite(zn_m) else float("nan"),
+                    "z_neg_last": round(zn_l, 3) if math.isfinite(zn_l) else float("nan"),
+                    "train_outcome_acc": round(tr_acc, 4),
+                }
+                with steps_log_path.open("a", encoding="utf-8") as sf:
+                    sf.write(json.dumps(step_rec) + "\n")
+
+                pbar.set_postfix(bce=f"{l_tot:.3f}", acc=f"{tr_acc:.2f}", gn=f"{grad_norm:.2f}")
+                if opt_step == 1 or (opt_step % log_every == 0) or opt_step == total_opt_steps:
+                    print(
+                        f"[{args.arm}] step {opt_step:3d}/{total_opt_steps} ({step_rec['elapsed_min']:5.1f}m) | "
+                        f"bce={l_tot:.3f} (+{l_pos:.2f}/-{l_neg:.2f}) S=({s_pos_m:+.2f}/{s_neg_m:+.2f}) "
+                        f"tr_acc={tr_acc:.3f} | z_neg(f/m/l)={zn_f:+.2f}/{zn_m:+.2f}/{zn_l:+.2f} | "
+                        f"gn={grad_norm:.2f} lr={cur_lr_lora:.1e}",
+                        flush=True,
+                    )
+
+            if (opt_step % eval_every == 0) or (opt_step == total_opt_steps):
+                ev = evaluate_mil_distributed(
+                    args.arm,
+                    model,
+                    head,
+                    eval_datasets,
+                    eval_enc_by_id,
+                    kappa,
+                    device,
+                    rank,
+                    world_size,
+                    pad_token_id=pad_token_id,
+                    max_eval_tokens=max_eval_tokens,
+                    max_eval_bs=max_eval_bs,
+                )
+                elapsed_min = (time.time() - t0) / 60.0
+                val_auc = float(ev["val_outcome_auroc"])
+                val_bce = float(ev["val_bce"])
+                improved_auroc = val_auc > best_auroc
+                if improved_auroc:
+                    best_auroc = val_auc
+                    best_auroc_step = opt_step
+                    if is_main:
+                        save_mil_ckpt(
+                            model,
+                            head,
+                            "step",
+                            args.arm,
+                            ckpt_dir / "ckpt_best_auroc.pt",
+                            metadata={"opt_step": opt_step, "val_outcome_auroc": val_auc, "val_bce": val_bce},
+                        )
+                if val_bce < best_bce:
+                    best_bce = val_bce
+                    best_bce_step = opt_step
+                if opt_step == total_opt_steps and is_main:
+                    save_mil_ckpt(
+                        model,
+                        head,
+                        "step",
+                        args.arm,
+                        ckpt_dir / "ckpt_end.pt",
+                        metadata={"opt_step": opt_step, "val_outcome_auroc": val_auc, "val_bce": val_bce},
+                    )
+                if is_main:
+                    rec = {
+                        "opt_step": opt_step,
+                        "epoch_frac": round(opt_step / float(total_opt_steps), 4),
+                        "elapsed_min": round(elapsed_min, 3),
+                        **ev,
+                    }
+                    history.append(rec)
+                    with eval_log_path.open("a", encoding="utf-8") as ef:
+                        ef.write(json.dumps(rec) + "\n")
+                    tag = " *BEST_AUROC*" if improved_auroc else ""
+                    print(_format_eval_log(args.arm, opt_step, total_opt_steps, elapsed_min, ev, tag), flush=True)
+                model.train()
+                head.train()
+
+        if is_main:
+            summary = {
+                "arm": args.arm,
+                "smoke": args.smoke,
+                "seed": seed,
+                "n_train_pairs": len(pair_items),
+                "n_train_traces": len(pair_items) * 2,
+                "n_val_traces": len(eval_datasets["actprm_clean_val"]),
+                "total_opt_steps": total_opt_steps,
+                "best_auroc_step": best_auroc_step,
+                "best_val_auroc": best_auroc,
+                "best_bce_step": best_bce_step,
+                "best_val_bce": best_bce,
+                "elapsed_min": (time.time() - t0) / 60.0,
+                "train_steps_log": str(steps_log_path),
+                "eval_history_log": str(eval_log_path),
+                "history": history,
+            }
+            (ckpt_dir / "train_metrics.json").write_text(json.dumps(summary, indent=2) + "\n")
+    finally:
+        cleanup_distributed(world_size)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

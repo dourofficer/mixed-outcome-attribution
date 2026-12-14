@@ -1,0 +1,27 @@
+setup:
+  dataset:
+    - agentic_trajectories_v1_2_optA_v1
+    - agentic_eval_benchmarks_v1
+  model: qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  seed: 20261213
+  num_epochs: 2
+  batch_size: 16
+  lr_lora: 5.0e-5
+  lr_head: 5.0e-4
+  init_bias: 0.0
+  softmin_kappa: 1.0
+  weight_decay: 0.01
+  warmup_ratio: 0.08
+  max_grad_norm: 1.0
+  log_every_steps: 10
+  # Smoke-test overrides (fast GPU sanity check)
+  smoke_train_file: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/smoke/train_trajectories_optA.jsonl
+  smoke_eval_dir: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/smoke/eval
+  smoke_train_traces: 8
+  smoke_eval_per_split: 4
+  smoke_epochs: 2
+  smoke_batch_size: 4
+  smoke_max_seq_len: 16384
+  smoke_eval_max_seq_len: 32768

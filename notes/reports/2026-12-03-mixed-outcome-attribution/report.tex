@@ -1,0 +1,436 @@
+% Technical Report: Failure Attribution from Mixed-Outcome Monte Carlo Rollouts (M1, M3, and PS-Survival)
+% Follows the presentation flow of notes/reports/2026-12-01-conformal-training-prm800k/report.tex.
+% Build: ./build.sh   (make_assets.py writes generated/ and figures/ first; pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.65cm,top=1.35cm,bottom=1.45cm,footskip=0.7cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{times}
+\renewcommand{\ttdefault}{cmtt}
+\usepackage{enumitem}
+\usepackage{booktabs,array}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{framed}
+\usepackage[font=small,labelfont=bf,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+
+% ---------- subtle accent palette ----------
+\definecolor{accent}{rgb}{0.12,0.30,0.58}
+\definecolor{sumfr}{rgb}{0.16,0.38,0.66}
+\definecolor{sumbg}{rgb}{0.95,0.97,1.00}
+\definecolor{muted}{rgb}{0.38,0.40,0.44}
+
+\setlist{nosep,leftmargin=1.3em}
+\setlength{\parskip}{3.2pt}
+\setlength{\parindent}{0pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.10}
+\pagestyle{plain}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{10pt plus 2pt minus 1pt}{3.5pt}{\large\bfseries\color{accent}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{7.5pt plus 2pt minus 1pt}{2.5pt}{\normalsize\bfseries}}
+\makeatother
+
+% ---------- callout & algorithm boxes ----------
+\newenvironment{summarybox}[1][Executive Summary]{%
+  \def\FrameCommand{\fboxsep=7pt\fboxrule=0.8pt\fcolorbox{sumfr}{sumbg}}%
+  \MakeFramed{\advance\hsize-\width\FrameRestore}%
+  {\noindent\textcolor{sumfr}{\bfseries #1}\par\nobreak\vspace{3pt}}%
+  \small\noindent\ignorespaces}{\endMakeFramed}
+
+\newenvironment{algobox}[1]{\par\vspace{4pt}\begin{minipage}{\textwidth}\small\hrule height 0.8pt\vspace{3pt}\textbf{#1}\vspace{3pt}\hrule\vspace{4pt}}
+  {\vspace{4pt}\hrule height 0.8pt\end{minipage}\par\vspace{4pt}}
+\newcommand{\AL}[3]{\makebox[1.8em][r]{\footnotesize #1:}\hspace{0.6em}\hspace{#2\dimexpr 1.4em\relax}#3\par\vspace{1.5pt}}
+\newcommand{\AIN}[2]{\textbf{#1}\hspace{0.5em}#2\par\vspace{1.5pt}}
+\newcommand{\cmt}[1]{\hfill{\footnotesize\itshape\color{muted} #1}}
+
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\Lmc}{\mathbf{L1}_{\mathrm{MC}}}
+
+\begin{document}
+
+{\LARGE\bfseries\color{accent} Failure Attribution from Mixed-Outcome Monte Carlo Rollouts}\\[3pt]
+{\normalsize Prefix Value Drop (M1), Full-Trajectory Survival MIL (M3), and Prefix-Supervised Survival Without Step Labels}\\[2pt]
+{\small\color{muted} Technical Report \textperiodcentered\ 3 December 2026}
+
+\vspace{2pt}
+\begin{summarybox}
+We test whether step-level failure attribution can be learned purely from task-grouped binary trajectory outcomes ($N$ tasks $\times$ $K$ independent root-level rollouts, verified automatically against gold answers, with \emph{zero step-level labels} during training or validation). Using frozen causal \texttt{Qwen3-8B} step embeddings and lightweight heads on one GPU, we evaluate \textbf{M1 (Causal Prefix Value Drop)}, \textbf{M3 (Full-Trajectory MIL / Discrete-Time Survival)}, and their hybrid \textbf{PS-Survival (Prefix-Supervised Survival)} on \textbf{VersaPRM} (14 MMLU-Pro domains; 942 failed test traces) and on the \textbf{human-labeled PRM800K test set} (2,013 failed traces). Four headline findings emerge:
+\begin{enumerate}
+  \item \textbf{Outcome-only survival MIL recovers 78.4\% of the human-labeled L2 oracle.} On human-labeled PRM800K (97.2\% early errors), \textbf{M3-Bidir/Survival} reaches \textbf{0.362 Step@1} and \textbf{0.787 Step AUROC} (L2 oracle: 0.462 / 0.858; OAT-style: 0.106; position prior: 0.088), with the survival posterior adding +11.4 points over plain Noisy-OR (0.248).
+  \item \textbf{Terminal-only M3 and prefix-supervised M3 exhibit a symmetric two-sinks pathology.} On shorter VersaPRM traces (28.9\% last-step errors), bidirectional terminal M3 collapses onto a \emph{last-step sink} (0.065 early Step@1, offset $+1.77$), while bidirectional prefix-supervised survival collapses onto an exact \emph{first-step sink} on both benchmarks (offset $-4.22$ and $-4.86$).
+  \item \textbf{Causal prefix models with a prompt prior break both sinks.} \textbf{M1-StepMLP/reldrop} reaches \textbf{0.342 All / 0.293 Early Step@1} on VersaPRM, and \textbf{PS-StepMLP} with prompt prior $p_0(h_0)$ achieves our highest VersaPRM All Step@1 (\textbf{0.346}) and AUROC (\textbf{0.683}) while outperforming every M1 variant on PRM800K (\textbf{0.735} vs.\ 0.705 AUROC).
+  \item \textbf{Mixed-outcome grouping beats single-rollout breadth at a fixed budget.} At 4,000 total training traces on VersaPRM, $(N{=}1000, K{=}4)$ beats $(N{=}4000, K{=}1)$ on \texttt{M1-StepMLP/reldrop} by \textbf{+3.4 points on early errors} (0.295 vs.\ 0.261; early AUROC 0.651 vs.\ 0.629), while discarding non-mixed tasks via variance weighting hurts accuracy.
+\end{enumerate}
+\end{summarybox}
+
+% ==================== Section 1 ====================
+\section{Problem Formulation}
+
+Let $\mathcal{A}$ be a fixed reasoning or agent system. For each task $x_i$ ($i{=}1,\dots,N$) with a verifiable gold answer $a_i^\star$, we collect $K$ independent root-level rollouts from $t{=}0$:
+\[
+\mathcal{D}=\Bigl\{\bigl(x_i,\;a_i^\star,\;\{(\tau_{i,k},y_{i,k})\}_{k=1}^K\bigr)\Bigr\}_{i=1}^N,
+\qquad \tau_{i,k}=(s_1,\dots,s_{T_{i,k}}),
+\qquad y_{i,k}=\ind\bigl[\mathrm{ans}(\tau_{i,k})=a_i^\star\bigr]\in\{0,1\}.
+\]
+We refer to this setting as \textbf{root-level mixed-outcome supervision ($\Lmc$)}. It sits strictly between single-rollout outcome supervision (\textbf{L1}, $K{=}1$) and branched-prefix Monte Carlo rollouts (\textbf{L1$^+$}, e.g.\ Math-Shepherd \cite{wang2024mathshepherd}, which requires resampling continuations from intermediate steps). Unlike L1$^+$, $\Lmc$ needs no environment checkpointing or intermediate replay; unlike L1, tasks with empirical pass rate $0<\hat{p}_i<1$ ($\hat{p}_i=\frac{1}{K}\sum_{k=1}^K y_{i,k}$) yield \emph{mixed-outcome groups} containing both passing and failing trajectories for the exact same task.
+
+At test time, the attributor receives only a single failed trajectory $(x,\tau^-)$ produced by the \emph{same} system $\mathcal{A}$ (no gold answer, no sibling rollouts) and outputs step scores $\sigma(\tau^-)\in\mathbb{R}^T$ and a predicted first-error step $\hat{t}=\arg\max_{t\in\{1,\dots,T\}}\sigma_t$. Evaluation compares $\sigma$ and $\hat{t}$ against step-level ground truth $t^\star\in\{1,\dots,T\}$ (the first erroneous step) using five metrics:
+\begin{itemize}
+  \item \textbf{Step@1} and \textbf{Step@1$\pm$1}: fraction of failed test traces with $\hat{t}=t^\star$ and $|\hat{t}-t^\star|\le 1$;
+  \item \textbf{Step AUROC (1st)}: mean per-trace AUROC ranking $t^\star$ above the $T{-}1$ other steps (tie-averaged);
+  \item \textbf{Mean Signed Offset}: $\mathbb{E}[\hat{t}-t^\star]$, where positive values indicate late-step/symptom bias and negative values indicate early bias;
+  \item \textbf{Early-Error Stratification}: every metric is reported both on \emph{all} failed test traces and on \emph{early-error traces} ($t^\star < T$), which rules out last-step shortcuts.
+\end{itemize}
+
+\textbf{Research questions.} We test four focused questions using strictly outcome-only supervision:
+\begin{enumerate}
+  \item \textbf{RQ1 (Outcome-only sufficiency):} Trained strictly on binary outcomes $y$ with zero step labels, do M1 and M3 beat position/length shortcuts, success-only one-class anomaly detection (\textsc{Oat}-style \cite{yeh2026oat}), and single-rollout L1 training? How much of the fully supervised \textbf{L2 oracle} ceiling do they recover?
+  \item \textbf{RQ2 (Causal prefix vs.\ full-trajectory MIL/survival):} How do causal prefix value drop (M1) and full-trajectory MIL/survival (M3) compare in accuracy and step bias $\mathbb{E}[\hat{t}-t^\star]$ across short multiple-choice traces and long derivations?
+  \item \textbf{RQ3 (Contrast vs.\ task breadth):} At a fixed total rollout budget $N{\cdot}K$, does sampling multiple rollouts per task ($K\in\{4,8\}$) beat spending the same budget on $K{=}1$ rollout across more distinct tasks?
+  \item \textbf{RQ4 (Unifying M1 and M3 via prefix-supervised survival):} Does supervising cumulative survival $\bar{S}_t=p_0\prod_{u\le t}(1-e_u)$ at every prefix eliminate M3's last-step sink while retaining survival decoding's gains on long derivations?
+\end{enumerate}
+
+% ==================== Section 2 ====================
+\section{Method}
+
+All methods operate on frozen per-step embeddings extracted by a causal language model: $h_0\in\mathbb{R}^d$ pools the prompt tokens strictly before step~1, and $h_t\in\mathbb{R}^d$ ($t{=}1,\dots,T$) pools the tokens of step~$t$. Because the backbone is causal, $h_t$ encodes $(x,s_1,\dots,s_t)$ without future leakage. Crucially, \emph{neither training nor validation early stopping uses any step labels}: all checkpoints are selected strictly by validation trajectory-outcome loss.
+
+\subsection{M1: Causal Prefix Value Drop}
+M1 trains a causal verifier $V_\theta(x,\tau_{1:t})=\sigma(z_t)\in(0,1)$ to predict the final trajectory outcome $y$ from every prefix $t{=}1,\dots,T$, plus the empty-prefix baseline $V_0=\sigma(z_0)$ from $h_0$. Under binary cross-entropy against $y$, the Bayes-optimal predictor is $V^\star(x,\tau_{1:t})=\mathbb{E}[y\mid x,\tau_{1:t}]$. We evaluate two scorer architectures---a 2-layer causal Transformer over $(h_0,h_1,\dots,h_T)$ (\textbf{M1-Transformer}) and a shared per-step MLP reading each frozen causal state $h_t$ independently (\textbf{M1-StepMLP})---and three training variants:
+\begin{itemize}
+  \item \textbf{Unweighted:} mean prefix BCE over all trajectories plus $0.25\,\mathrm{BCE}(z_0,y)$.
+  \item \textbf{Task-calibrated ($\hat{p}_i$ var-weight):} weights each task's prefix BCE by $4\hat{p}_i(1{-}\hat{p}_i)$ (zeroing out $0/K$ and $K/K$ tasks) and anchors $z_0$ to soft target $\hat{p}_i$ via $0.5\,\mathrm{BCE}(z_0,\hat{p}_i)$.
+  \item \textbf{Within-task pairwise (+pair):} adds a logistic preference loss on mean prefix logits $\bar{z}(\tau)=\frac{1}{T}\sum_{t=1}^T z_t$ over all same-task winning/losing pairs $(\tau^+,\tau^-)$ in a batch, $\mu_{\mathrm{pair}}\,\mathrm{softplus}\bigl(-(\bar{z}(\tau^+)-\bar{z}(\tau^-))\bigr)$.
+\end{itemize}
+At test time, we evaluate three parameter-free step readouts from the same trained checkpoint ($t{=}1,\dots,T$):
+\[
+\sigma^{\mathrm{maxdrop}}_t = V_{t-1}-V_t,
+\qquad
+\sigma^{\mathrm{reldrop}}_t = \frac{V_{t-1}-V_t}{\max(V_{t-1},\,10^{-3})},
+\qquad
+\sigma^{\mathrm{logodds}}_t = z_{t-1}-z_t.
+\]
+Notice that $\sigma^{\mathrm{reldrop}}_t = 1 - V_t/V_{t-1}$ is the \emph{implied discrete-time hazard} of a survival function $V_t$: a drop from $0.20\to 0.04$ (relative drop $0.80$) receives stronger blame than a noisy drop from $0.90\to 0.74$ (relative drop $0.18$).
+
+\begin{algobox}{Algorithm 1\quad M1: Causal Prefix Value Drop}
+\AIN{Input:}{task-grouped training trajectories $\mathcal{D}$; validation trajectories $\mathcal{D}_{\mathrm{val}}$ (outcomes $y$ only); epochs $E$}
+\AL{1}{0}{extract frozen causal prompt and step embeddings $(h_0,h_1,\dots,h_T)$ for every trace}
+\AL{2}{0}{\textbf{for} epoch $e=1,\dots,E$ \textbf{do}}
+\AL{3}{1}{\textbf{for} each task-grouped batch $B$ of $\mathcal{D}$ \textbf{do}}
+\AL{4}{2}{compute causal prefix logits $(z_0,z_1,\dots,z_T)=f_\theta(h_0,h_1,\dots,h_T)$}
+\AL{5}{2}{$\mathcal{L}_{\mathrm{pref}}\leftarrow \frac{1}{|B|}\sum_{j\in B} w_j \frac{1}{T_j}\sum_{t=1}^{T_j}\mathrm{BCE}(z_{j,t},y_j) + \alpha_0\,\mathrm{BCE}(z_{j,0},t_{j,0})$\cmt{$w_j{=}1$ or $4\hat{p}(1{-}\hat{p})$}}
+\AL{6}{2}{optionally add within-task pairwise loss on $\bar{z}(\tau^+)-\bar{z}(\tau^-)$ for mixed tasks in $B$}
+\AL{7}{2}{update $\theta$ with AdamW}
+\AL{8}{1}{\textbf{end for}}
+\AL{9}{1}{record validation outcome loss $\mathcal{L}_{\mathrm{val}}(\theta^{(e)})$ on $\mathcal{D}_{\mathrm{val}}$\cmt{zero step labels used}}
+\AL{10}{0}{\textbf{end for}}
+\AL{11}{0}{select $\theta^\star=\arg\min_e \mathcal{L}_{\mathrm{val}}(\theta^{(e)})$; on test $(x,\tau^-)$ score step $t$ by $\sigma^{\mathrm{reldrop}}_t=(V_{t-1}-V_t)/V_{t-1}$}
+\end{algobox}
+
+\subsection{M3: Full-Trajectory MIL / Noisy-OR and Discrete-Time Survival}
+Causal prefix models must flag step~$t$ before seeing downstream consequences. M3 instead models each step~$t\in\{1,\dots,T\}$ as having a fatal-error hazard $e_t=\sigma(z_t)\in(0,1)$ and links step hazards to the trajectory outcome through the exact discrete-time survival / Noisy-OR likelihood \cite{dietterich1997mil}:
+\[
+P(y{=}1\mid x,\tau)=\prod_{t=1}^T (1-e_t),
+\qquad
+P(y{=}0\mid x,\tau)=1-\prod_{t=1}^T (1-e_t).
+\]
+In log-space, letting $\alpha_t=\mathrm{softplus}(z_t)=-\log(1-e_t)$ and $A=\sum_{t=1}^T\alpha_t$, we compute $\log P(y{=}1\mid\tau)=-A$ and $\log P(y{=}0\mid\tau)=\mathrm{log1mexp}(A)$ without overflow. Training minimizes the outcome NLL plus optional sparsity ($\lambda$) and within-task ranking margin ($\mu$):
+\[
+\mathcal{L}_{\mathrm{M3}} = \mathrm{NLL}_{\mathrm{surv}}(z,y) + \lambda\,\frac{1}{T}\sum_{t=1}^T e_t + \mu\!\!\sum_{\substack{(\tau^+,\tau^-)\\\text{same task}}}\!\max\!\Bigl(0,\;m+\max_t e_t(\tau^+)-\max_t e_t(\tau^-)\Bigr).
+\]
+From the \emph{same} trained checkpoint, two distinct step readouts are evaluated at test time:
+\[
+\sigma^{\mathrm{NoisyOR}}_t = e_t,
+\qquad
+\sigma^{\mathrm{Survival}}_t = \log P(t^\star{=}t\mid y{=}0,\tau) + \text{const} = \log e_t + \sum_{u<t}\log(1-e_u).
+\]
+Whereas $\sigma^{\mathrm{NoisyOR}}_t$ ranks steps purely by marginal hazard $e_t$ (so post-error corrupted steps can score as high as the root cause), $\sigma^{\mathrm{Survival}}_t$ multiplies $e_t$ by the survival probability $\bar{S}_{t-1}=\prod_{u<t}(1-e_u)$ that no fatal error occurred earlier, structurally favoring the \emph{first} fatal error. To diagnose M3's last-step sink (Section~4.1), we compare four hazard architectures under the identical likelihood: \textbf{M3-Bidir} (bidirectional Transformer), \textbf{M3-Causal} (causal Transformer), \textbf{M3-StepMLP} (per-step MLP on $[h_t,\,h_t-h_{t-1}]$), and \textbf{M3-StepDiffOnly} (per-step MLP on $h_t-h_{t-1}$ only).
+
+\begin{algobox}{Algorithm 2\quad M3: Full-Trajectory MIL / Discrete-Time Survival}
+\AIN{Input:}{task-grouped $\mathcal{D}$; validation $\mathcal{D}_{\mathrm{val}}$ (outcomes $y$ only); sparsity $\lambda$; margin weight $\mu$; margin $m{=}0.2$; epochs $E$}
+\AL{1}{0}{initialize head bias $b\leftarrow -2.2$ so initial $e_t\approx 0.1$\cmt{prevents initial survival saturation}}
+\AL{2}{0}{\textbf{for} epoch $e=1,\dots,E$ \textbf{do}}
+\AL{3}{1}{\textbf{for} each task-grouped batch $B$ of $\mathcal{D}$ \textbf{do}}
+\AL{4}{2}{compute step hazard logits $(z_1,\dots,z_T)=f_\theta(h_0,h_1,\dots,h_T)$ and $e_t=\sigma(z_t)$}
+\AL{5}{2}{$\alpha_t\leftarrow\mathrm{softplus}(z_t)$;\quad $A\leftarrow\sum_{t=1}^T\alpha_t$;\quad $\mathcal{L}_{\mathrm{nll}}\leftarrow -\bigl[y(-A)+(1{-}y)\,\mathrm{log1mexp}(A)\bigr]$}
+\AL{6}{2}{$\mathcal{L}\leftarrow \mathrm{mean}(\mathcal{L}_{\mathrm{nll}}) + \lambda\,\mathrm{mean}(\bar{e}) + \mu\,\mathcal{L}_{\mathrm{margin}}(\max_t e_t(\tau^+),\,\max_t e_t(\tau^-))$}
+\AL{7}{2}{update $\theta$ with AdamW}
+\AL{8}{1}{\textbf{end for}}
+\AL{9}{1}{record validation survival NLL on $\mathcal{D}_{\mathrm{val}}$\cmt{zero step labels used}}
+\AL{10}{0}{\textbf{end for}}
+\AL{11}{0}{select lowest-val-NLL $\theta^\star$; decode test $(x,\tau^-)$ via $\sigma^{\mathrm{NoisyOR}}_t=e_t$ and $\sigma^{\mathrm{Survival}}_t=\log e_t-\sum_{u<t}\alpha_u$}
+\end{algobox}
+
+\subsection{Prefix-Supervised Survival (PS-Survival)}
+M1 and M3 are two views of one probabilistic object. Writing the monotone cumulative survival curve with an optional prompt-level solvability prior $p_0=\sigma(z_0(h_0))\in(0,1)$ as
+\[
+\bar{S}_t = p_0 \prod_{u=1}^t (1-e_u) = \exp(-A_t),
+\qquad
+A_t = \mathrm{softplus}(-z_0) + \sum_{u=1}^t \mathrm{softplus}(z_u),
+\]
+yields the exact identities $\bar{S}_{t-1}-\bar{S}_t = e_t\bar{S}_{t-1}$ (linking M1's \texttt{maxdrop} to M3's \texttt{Survival} posterior) and $(\bar{S}_{t-1}-\bar{S}_t)/\bar{S}_{t-1} = e_t$ (linking M1's \texttt{reldrop} to M3's marginal hazard). \textbf{PS-Survival} supervises $\bar{S}_t$ against $y$ at every prefix $t{=}1\dots T$ using $\ell_t(\tau,y)=-\bigl[y(-A_t)+(1-y)\,\mathrm{log1mexp}(A_t)\bigr]$:
+\[
+\mathcal{L}_{\mathrm{PS}}(\tau,y) = (1-\gamma)\,\ell_T(\tau,y) + \gamma\,\frac{1}{T}\sum_{t=1}^T \ell_t(\tau,y),
+\]
+recovering terminal-only M3 at $\gamma{=}0$ and adding prefix supervision for $\gamma{>}0$ (with optional within-task pairwise loss on mean cumulative log-survival $-\frac{1}{T}\sum_t A_t$). We test \texttt{PS-Bidir}, \texttt{PS-Causal}, and \texttt{PS-StepMLP} both with and without the prompt prior $p_0(h_0)$.
+
+% ==================== Section 3 ====================
+\section{Experimental Setup}
+
+\subsection{Datasets}
+We evaluate on two complementary multi-step reasoning corpora with contrasting error-position profiles (Table~\ref{tab:splits}):
+\begin{itemize}
+  \item \textbf{VersaPRM (MMLU-Pro CoT, 14 domains)} \cite{zeng2025versaprm}: multi-domain chain-of-thought rollouts with $K{\approx}16$ rollouts per task and explicit automatic \texttt{final\_answer\_correct} flags. We keep traces with $3\le T\le 30$ steps and $\le 12{,}000$ characters, and construct strictly task-disjoint splits: 1,000 train tasks $\times$ $K{=}8$ (\texttt{train\_mc}, 54.8\% mixed), 3,000 additional disjoint $K{=}1$ train tasks (\texttt{train\_k1\_extra}) for exact fixed-budget $(N{=}4000,K{=}1)$ ablations, plus 250 validation and 250 test tasks ($K{=}8$). Traces are relatively short (median 5 pass / 8 fail steps), and 28.9\% of test failures occur at the last step ($t^\star{=}T$), making early-error stratification ($t^\star{<}T$, 670/942 test traces) essential. Step labels in VersaPRM are automated. Figure~\ref{fig:example} shows an illustrative trace.
+  \item \textbf{PRM800K (MATH, human first-error test set)} \cite{lightman2023}: complete GPT-4 solution traces rated step-by-step by humans until the first $-1$ error. To guarantee \emph{zero human label leakage during training}, we ignore human \texttt{has\_error}/\texttt{finish\_reason} flags in training and validation and compute automatic binary $y$ by verifying \texttt{pre\_generated\_answer} against \texttt{gold\_answer} via \texttt{sympy} and LaTeX normalization. We sample 1,500 train tasks (up to $K{=}8$, 8,301 traces, 760 mixed) and 300 disjoint validation tasks (1,637 traces), and evaluate on all 2,013 human-labeled failed traces of PRM800K's official test split (zero task overlap). Traces are longer (median 9 pass / 16 fail steps), and 97.2\% of test failures (1,957/2,013) are early root-cause errors ($t^\star{<}T$; median relative position $0.27$).
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\fbox{\begin{minipage}{0.94\textwidth}\small
+\textbf{Problem (VersaPRM, MMLU-Pro Math).} Erin made 12 pints of juice. She drinks 3 cups of juice each day. How many days will Erin take to drink all of the juice she made? \emph{(Options A--J; gold: H = 8 days.)}\par\vspace{3pt}
+\begin{tabular}{@{}r@{\hspace{0.8em}}p{0.67\textwidth}@{\hspace{0.8em}}l@{}}
+1 & There are 2 pints in a quart, 4 quarts in a gallon, and 4 gallons in a barrel. & \\
+2 & Since Erin made 12 pints of juice, she has 6 quarts, or 1.5 gallons. & \\
+\textbf{3} & \textbf{Since she drinks 3 cups of juice each day, and there are 16 cups in a gallon, she drinks 48 cups of juice each day.} & $\longleftarrow$ \textbf{$t^\star{=}3$: first error} \\
+4 & Since she has 48 cups of juice to drink, and she drinks 48 cups of juice each day, she will take 1 day to drink all of the juice. & \emph{propagated} \\
+5 & The answer is (J). & \emph{wrong ($y{=}0$)} \\
+\end{tabular}
+\end{minipage}}
+\caption{An illustrative failed VersaPRM trace ($T{=}5$). Training exposes only the binary trajectory outcome $y{=}0$ (parsed answer J $\neq$ gold H) alongside sibling rollouts of the same task; the attributor must localize the root-cause error at step~3 rather than the final answer declaration at step~5.}
+\label{fig:example}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Dataset & Split & Tasks & $K$/task & Traces & Pass / Fail & Mixed tasks & Eval fail (early $t^\star{<}T$) \\
+\midrule
+VersaPRM & \texttt{train\_mc} & 1,000 & 8 & 8,000 & 4,188 / 3,812 & 548 & -- \\
+         & \texttt{train\_k1\_extra} & 3,000 & 1 & 3,000 & 1,505 / 1,495 & 0 & -- \\
+         & \texttt{val} & 250 & 8 & 2,000 & 1,117 / 883 & 136 & -- \\
+         & \texttt{test} & 250 & 8 & 2,000 & 1,006 / 994 & 139 & 942 (670; 71.1\%) \\
+\midrule
+PRM800K  & \texttt{train\_mc} & 1,500 & $\le 8$ & 8,301 & 804 / 7,497 & 760 & -- \\
+         & \texttt{val} & 300 & $\le 8$ & 1,637 & 182 / 1,455 & 161 & -- \\
+         & \texttt{test} (human) & 500 & -- & 2,595 & 582 / 2,013 & -- & 2,013 (1,957; 97.2\%) \\
+\bottomrule
+\end{tabular}
+\caption{Strictly task-disjoint splits. On PRM800K, training/validation pass/fail counts come strictly from automatic answer verification (\texttt{pre\_generated\_answer} vs.\ \texttt{gold\_answer}); test evaluation uses all 2,013 human-labeled failed traces.}
+\label{tab:splits}
+\end{table}
+
+\subsection{Pipeline}
+All learned methods share a two-stage frozen-embedding pipeline run on a single NVIDIA RTX 6000 Ada GPU (48\,GB):
+\[
+(x,s_1,\dots,s_T)\ \xrightarrow{\ \text{frozen causal Qwen3-8B}\ }\ (h_0,h_1,\dots,h_T)\ \xrightarrow{\ \text{lightweight scorer}\ }\ \sigma_1,\dots,\sigma_T\ \xrightarrow{\ \arg\max\ }\ \hat{t}.
+\]
+Each trace is formatted as \texttt{Problem:\textbackslash n\{prompt\}\textbackslash n\textbackslash n} followed by \texttt{Step \{k\}:\textbackslash n\{step\}\textbackslash n\textbackslash n}. Hidden states are extracted in \texttt{bf16} with FlashAttention-2 at layer~27 (0.75 depth of 36 layers, $d{=}4{,}096$; plus layer~18 at 0.50 depth on VersaPRM) and mean-pooled over the tokens of the prompt ($h_0$) and each step ($h_t$). On VersaPRM, length-sorted dynamic batching achieved batched-vs-unbatched cosine similarity $\ge 0.99991$; on PRM800K (where short LaTeX spans showed minor batch-padding drift of $\min\cos{=}0.980$), we extracted with exact zero-padding (\texttt{batch\_size=1}). Embeddings are channel-standardized using \texttt{train\_mc} statistics only.
+
+\subsection{Compared Methods, Baselines, and Implementation Details}
+Tables~\ref{tab:methods} and~\ref{tab:impl} list all compared methods, baselines, architectures, and optimization settings. To prevent trivial step-index memorization in the Transformers, we omit explicit step-index positional encodings and use only a 2-state prompt/step type embedding. Every learned method is run across 3 random seeds ($0,1,2$) and reported as mean $\pm$ std.
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabular}{@{}llll@{}}
+\toprule
+Method / Baseline & Training supervision & Step context & What it tests / rules out \\
+\midrule
+Random / Always-Last & None & -- & Chance \& last-step shortcut ceiling \\
+Position-Prior & Train $t^\star$ histogram & Position only & Empirical step-index shortcut \\
+Step-Length & None & Char length & Step-length shortcut \\
+OAT-L2 / OAT-Cos \cite{yeh2026oat} & Passing traces ($y{=}1$) only & Causal next-step & Whether failed runs add signal \\
+\midrule
+M1-Transformer & Outcomes $y$ (+ $\hat{p}_i$ if cal.) & Causal ($h_0\dots h_t$) & Causal prefix value drop \\
+M1-StepMLP (+pair) & Outcomes $y$ (+ same-task pairs) & Causal state $h_t$ & Overfit-resistant value probe / implied hazard \\
+M3-Bidir (NoisyOR / Surv.) & Outcomes $y$ (+ sparsity, margin) & Bidirectional ($h_0\dots h_T$) & Full-trajectory MIL vs.\ survival posterior \\
+M3-Causal / StepMLP / Diff & Outcomes $y$ (+ sparsity) & Causal / local $h_t$ & Diagnosing the last-step sink \\
+PS-Survival (Bidir / Causal / MLP) & Outcomes $y$ at all prefixes & Bidir / Causal / local & Prefix-supervised survival \& two-sinks symmetry \\
+\midrule
+L2-Oracle (upper bound) & Ground-truth step labels $t^\star$ & Bidirectional ($h_0\dots h_T$) & Recoverable signal ceiling of frozen $h_t$ \\
+\bottomrule
+\end{tabular}
+\caption{Compared methods and baselines. All learned scorers share the same frozen \texttt{Qwen3-8B} embeddings and identical hidden width.}
+\label{tab:methods}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lp{0.73\textwidth}@{}}
+\toprule
+Component & Setting \\
+\midrule
+Frozen encoder & \texttt{Qwen3-8B} (\texttt{bf16}, FlashAttention-2, 36 layers, $d{=}4{,}096$); layers 27 (0.75) and 18 (0.50) \\
+Transformer scorer & Linear $4096{\to}256$ + LayerNorm + GELU + Dropout(0.2); 2 pre-norm Transformer layers (4 heads, FFN 512, no step-index pos.\ emb., 2-state prompt/step type emb.); linear head \\
+StepMLP scorer & M1: Linear $4096{\to}256$ + LN + GELU + Dropout(0.2) + Linear $256{\to}1$. M3 / PS: 2-layer MLP ($8192{\to}256{\to}256{\to}1$) on $[h_t,\,h_t{-}h_{t-1}]$ (plus $4096{\to}256{\to}1$ prior head on $h_0$ for PS with prior) \\
+OAT-style baseline & 2-layer causal Transformer predicting projected $h_t$ from $h_{0:t-1}$ on passing traces ($y{=}1$) with MSE + cosine loss; test score $\|\hat{h}_t-h_t\|_2$ (OAT-L2) or $1{-}\cos(\hat{h}_t,h_t)$ (OAT-Cos) \\
+Optimization & AdamW ($\eta{=}3{\times}10^{-4}$, weight decay $10^{-2}$, grad clip 1.0), task-grouped batches ($\le 64$ traces), max 35 epochs, patience 7 \\
+Early stopping & \textbf{Strictly zero step labels} for M1, M3, PS, and OAT (validation outcome / passing reconstruction loss); L2-Oracle stops on validation step cross-entropy \\
+Seeds & 3 seeds (0, 1, 2) for every learned model; all compute on 1 NVIDIA RTX 6000 Ada GPU \\
+\bottomrule
+\end{tabular}
+\caption{Model architectures, optimization, and zero-label early-stopping protocol.}
+\label{tab:impl}
+\end{table}
+
+% ==================== Section 4 ====================
+\section{Results}
+
+\subsection{VersaPRM: M1 vs.\ M3 and the Last-Step Sink (Exp 1 + Diagnostic)}
+Table~\ref{tab:versaprm_exp1} and Figure~\ref{fig:versaprm} report the main head-to-head comparison and sink diagnostic on VersaPRM (942 failed test traces; 670 early errors).
+
+\textbf{Frozen \texttt{Qwen3-8B} step embeddings retain strong step-error signal.} Trained directly on step labels over the same Layer~27 cache, the L2 oracle reaches 0.519 Step@1, 0.830 Step AUROC, and 0.462 early Step@1 (vs.\ 0.181 / 0.500 / 0.165 for random). Any gap between outcome-only methods and this ceiling therefore reflects weak-supervision identifiability rather than missing information in the frozen representations.
+
+\textbf{Implied-hazard value drop (\texttt{M1-StepMLP/reldrop}) beats every non-oracle baseline without relying on last-step shortcuts.} Scoring steps by $(V_{t-1}-V_t)/V_{t-1}$ reaches \textbf{0.342 Step@1} and \textbf{0.293 Early Step@1} (\textbf{0.653} early AUROC, mean offset $-0.20$). It outperforms Always-Last (+5.3 All / +29.3 Early), Position-Prior (+11.8 All / +17.5 Early), OAT-Cos (+9.8 All / +9.7 Early), and Step-Length (+17.4 All / +5.7 Early).
+
+\textbf{A per-step MLP over causal \texttt{Qwen3-8B} states outperforms a 2-layer causal Transformer on M1.} \texttt{M1-StepMLP/reldrop} improves over \texttt{M1-Transformer/maxdrop} by +4.5 points on All Step@1 (0.342 vs.\ 0.297) and +3.8 points on Early Step@1 (0.293 vs.\ 0.255), with slightly higher validation outcome AUROC (0.824 vs.\ 0.816). Because the frozen causal backbone already integrates prefix history into $h_t$, a lighter per-step head avoids overfitting.
+
+\textbf{Bidirectional M3 collapses onto a last-step sink at deep Layer~27.} Although \texttt{M3-Bidir} matches M1 in trajectory outcome prediction (0.820 validation AUROC) and reaches 0.291--0.305 All Step@1, its Early Step@1 collapses to \textbf{0.017} under \texttt{NoisyOR} and \textbf{0.065} under \texttt{Survival}, with late offsets of $+2.27$ and $+1.77$ matching Always-Last ($+2.37$). Because 28.9\% of VersaPRM failures genuinely occur at the final step and Layer~27 encodes the final multiple-choice answer in $h_T$, concentrating hazard on $t{=}T$ minimizes marginal trajectory NLL directly; adding the within-task max-hazard margin ($\mu{=}0.5$) intensified this collapse to 0.010 early Step@1.
+
+\textbf{Removing cross-step attention or reading shallower activations progressively breaks M3's last-step sink.} Replacing bidirectional attention with a per-step MLP (\texttt{M3-StepMLP/Survival}) raises Early Step@1 from 0.065 to 0.156 and cuts offset from $+1.77$ to $+0.84$. Restricting inputs to step differences (\texttt{M3-StepDiffOnly}) raises Early Step@1 further to 0.185 at offset $+0.07$, and moving to shallower Layer~18 (\texttt{M3-StepMLP/NoisyOR}) lifts Early Step@1 to \textbf{0.274} at offset $-0.64$.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{All Failed Test Traces ($n{=}942$)} & \multicolumn{2}{c}{Early ($t^\star{<}T$, $n{=}670$)} & Val \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-7}
+Method (Layer 27 unless noted) & Step@1 & $\pm 1$ & AUROC & Offset & Step@1 & AUROC & AUC \\
+\midrule
+\input{generated/table_versaprm_exp1.tex}
+\end{tabular}
+\caption{Exp 1 and M3-sink diagnostic on VersaPRM ($N{=}1000, K{=}8$, 3 seeds). \textbf{Bold}: best pure-outcome method.}
+\label{tab:versaprm_exp1}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_versaprm_exp1.pdf}
+\caption{VersaPRM Exp 1 and M3-sink diagnostic. (a) Comparing All vs.\ Early Step@1 exposes M3-Bidir's Layer-27 last-step collapse, while M1-StepMLP/reldrop leads across both slices. (b) Mean signed offset vs.\ Early AUROC tracks M3 variants leaving the late-bias sink zone as cross-step attention or deep final-answer features are removed.}
+\label{fig:versaprm}
+\end{figure}
+
+\subsection{Fixed-Budget Contrast vs.\ Breadth Ablation (Exp 2)}
+Table~\ref{tab:versaprm_exp2} and Figure~\ref{fig:k_ablation} test \textbf{RQ3} on \texttt{M1-StepMLP/reldrop} (VersaPRM Layer~27) at a fixed budget of 4,000 training traces, alongside loss-weighting ablations at 8,000 traces.
+
+\textbf{At a fixed 4,000-trace budget, mixed-outcome grouping at $K{=}4$ beats single-rollout breadth at $K{=}1$.} Holding total training traces constant at 4,000, $(N{=}1000, K{=}4)$ improves over $(N{=}4000, K{=}1)$ from 0.327 to \textbf{0.335} on All Step@1, from 0.261 to \textbf{0.295} on Early Step@1 (\textbf{+3.4 pts}), and from 0.629 to \textbf{0.651} on Early AUROC.
+
+\textbf{Over-concentrating rollouts to $K{=}8$ at fixed budget sacrifices task diversity.} Shrinking the task pool to $(N{=}500, K{=}8)$ reduces All Step@1 from 0.335 to 0.297 and Early Step@1 from 0.295 to 0.272, although its Early Step@1 still exceeds $(N{=}4000, K{=}1)$ by +1.1 points.
+
+\textbf{Adding rollouts on a fixed task pool yields large gains that saturate by $K{=}4$.} Across the same 1,000 training tasks, increasing $K$ from $1\to 4\to 8$ raises Early Step@1 from 0.227 to 0.295 and 0.293 (+6.6 to +6.8 pts), while All Step@1 rises monotonically from 0.308 to 0.335 and 0.342.
+
+\textbf{Discarding non-mixed tasks via variance weighting hurts localization accuracy.} Weighting each task by $4\hat{p}_i(1-\hat{p}_i)$ zeroes out the 45.2\% always-pass and always-fail tasks and drops \texttt{M1-StepMLP/reldrop} from 0.342 to 0.291 All Step@1 and from 0.293 to 0.251 Early Step@1; the same degradation occurred when training M3 on \texttt{mixed\_only} tasks.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lrlccccccc@{}}
+\toprule
+ & & & \multicolumn{3}{c}{All Failed ($n{=}942$)} & \multicolumn{3}{c}{Early ($n{=}670$)} & Val \\
+\cmidrule(lr){4-6}\cmidrule(lr){7-9}
+Regime & Traces & Training loss & Step@1 & $\pm 1$ & AUROC & Step@1 & AUROC & Offset & AUC \\
+\midrule
+\input{generated/table_versaprm_exp2.tex}
+\end{tabular}
+\caption{Exp 2 on VersaPRM Layer~27 using \texttt{M1-StepMLP/reldrop} (3 seeds). Top block varies $(N,K)$ across a fixed 4,000-trace budget (with 1k anchor); bottom block ablates calibration and pairwise terms at 8,000 traces.}
+\label{tab:versaprm_exp2}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_k_ablation.pdf}
+\caption{Exp 2 on VersaPRM L27 (\texttt{M1-StepMLP/reldrop}). (a) At a fixed 4,000-trace budget (shaded), $(1000\times 4)$ beats $(4000\times 1)$ by +3.4 pts on early errors. (b) Dropping non-mixed tasks via $\hat{p}_i$ variance weighting degrades accuracy relative to unweighted training over all tasks.}
+\label{fig:k_ablation}
+\end{figure}
+
+\subsection{Human-Labeled PRM800K Validation (Exp 3)}
+Table~\ref{tab:prm800k_exp3} and Figure~\ref{fig:prm800k} evaluate M1, M3, and all baselines on the 2,013 human-labeled failed test traces of PRM800K (97.2\% early errors; training outcomes strictly from automatic answer verification).
+
+\textbf{Outcome-only \texttt{M3-Bidir/Survival} recovers 78.4\% of the human-labeled L2 oracle without using any step labels.} Trained strictly on automatic final-answer verification, \texttt{M3-Bidir/Survival} achieves \textbf{0.362 Step@1}, \textbf{0.548 Step@1$\pm$1}, and \textbf{0.787 Step AUROC} (Early Step@1: \textbf{0.365}, Early AUROC: \textbf{0.792}), against 0.462 / 0.617 / 0.858 for the L2 oracle. It beats Position-Prior (0.088) by +27.4 pts, OAT-Cos (0.106) by +25.6 pts, and Step-Length (0.188) by +17.4 pts.
+
+\textbf{Decoding with the discrete-time survival posterior adds +11.4 points over plain Noisy-OR on the exact same checkpoint.} On \texttt{M3-Bidir}, replacing marginal hazard \texttt{NoisyOR} with the survival posterior $e_t\prod_{u<t}(1-e_u)$ lifts Step@1 from 0.248 to \textbf{0.362} (+11.4 pts), lifts AUROC from 0.718 to \textbf{0.787}, and shifts mean offset from $+3.50$ (late downstream symptoms) to $-1.41$ (Figure~\ref{fig:prm800k}b). \texttt{M3-StepMLP} exhibits an identical +10.4 pt gain (0.238 $\to$ 0.342).
+
+\textbf{M3-Survival's accuracy on PRM800K is not driven by trajectory-length shortcuts.} \texttt{M3-StepMLP/Survival} has zero cross-step attention and cannot observe trajectory length $T$, yet still achieves \textbf{0.342 Step@1} and \textbf{0.772 Step AUROC}---nearly $2\times$ Step-Length (0.188) and $4\times$ Position-Prior (0.088).
+
+\textbf{Within-task pairwise contrast substantially strengthens M1 under severe class imbalance.} On PRM800K's 9:1 fail/pass training ratio, adding the within-task pairwise loss lifts \texttt{M1-StepMLP/reldrop} from 0.227 to \textbf{0.277 Step@1} (+5.0 pts) and raises AUROC from 0.665 to 0.705. Even with pairing, however, causal M1 still trails bidirectional \texttt{M3-Bidir/Survival} by 8.5 points on Step@1.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{All Human-Labeled Failures ($n{=}2{,}013$)} & \multicolumn{2}{c}{Early ($t^\star{<}T$, $n{=}1{,}957$)} & Val \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-7}
+Method (Layer 27) & Step@1 & $\pm 1$ & AUROC & Offset & Step@1 & AUROC & AUC \\
+\midrule
+\input{generated/table_prm800k_exp3.tex}
+\end{tabular}
+\caption{Exp 3 on PRM800K human-labeled test split (3 seeds; training outcomes strictly from automatic answer verification). \textbf{Bold}: best pure-outcome method.}
+\label{tab:prm800k_exp3}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_prm800k_exp3.pdf}
+\caption{Human-labeled PRM800K validation (Exp 3). (a) Step@1 and Step AUROC across baselines, M1, M3, and the L2 human-label oracle. (b) Switching from marginal \texttt{NoisyOR} to the \texttt{Survival} posterior on the same trained checkpoint eliminates late-symptom bias ($+3.50\to -1.41$) and yields a +10.4 to +11.4 pt Step@1 gain.}
+\label{fig:prm800k}
+\end{figure}
+
+\subsection{Prefix-Supervised Survival and the Two-Sinks Symmetry (Exp 4)}
+Table~\ref{tab:ps_survival} and Figure~\ref{fig:ps_survival} test \textbf{RQ4} by applying Prefix-Supervised Survival (\texttt{PS-Survival}, Section~2.3) identically across both VersaPRM and PRM800K (Layer~27, 3 seeds).
+
+\textbf{Adding prefix supervision to a bidirectional survival model induces an exact first-step sink.} At $\gamma\in\{0.5,1.0\}$, \texttt{PS-Bidir} collapses to \texttt{Always-First} on both benchmarks: 0.085 Step@1 with offset $-4.22$ on VersaPRM (Always-First: 0.080, $-4.23$) and 0.088 Step@1 with offset $-4.86$ on PRM800K (Always-First: 0.088, $-4.86$). Because bidirectional step~1 can peek at $h_T$, dumping all hazard onto $t{=}1$ satisfies every prefix loss $\ell_1\dots\ell_T$ simultaneously---the exact mirror image of \texttt{M3-Bidir}'s terminal last-step sink (Figure~\ref{fig:ps_survival}a).
+
+\textbf{Causal prefix survival without a prompt prior collapses to a task-difficulty first-step sink.} Even when future peeking is blocked, fixing $\bar{S}_0{=}1$ forces step~1 of \texttt{PS-StepMLP(noPrior)} and \texttt{PS-Causal(noPrior)} to absorb the baseline drop from $1$ down to the task's prior pass rate $p_0(x)$, pulling mean offset to $-3.88$ on VersaPRM (0.108 Step@1) and $-4.64$ on PRM800K (0.112 Step@1).
+
+\textbf{Introducing a learned prompt prior $p_0(h_0)$ eliminates both sinks and outperforms every M1 variant across both datasets.} With $p_0(h_0)$ absorbing task difficulty at $t{=}0$, \texttt{PS-StepMLP($\gamma{=}0.5$, +prior+pair)} sets our highest VersaPRM All Step@1 (\textbf{0.346 $\pm$ 0.007}) and All AUROC (\textbf{0.683}, +0.033 over \texttt{M1-StepMLP/reldrop}) at near-zero offset ($+0.23$ Hazard / $-0.29$ Survival; Early Step@1 0.254). On PRM800K it reaches \textbf{0.278 Step@1} and \textbf{0.735 AUROC}, beating every M1 model by +0.030 AUROC (Figure~\ref{fig:ps_survival}b).
+
+\textbf{Heavy prefix supervision ($\gamma{=}0.5$) still trails terminal-only \texttt{M3-Bidir/Survival} on long PRM800K derivations.} On a 16-step failed trace whose error occurs at step~5, supervising clean pre-error prefixes $t{<}t^\star$ with $y{=}0$ at weight $\gamma{=}0.5$ pushes \texttt{PS-StepMLP/Survival} too early (offset $-2.85$, 0.249 Step@1 vs.\ \texttt{M3-Bidir/Survival}'s $-1.41$ and 0.362), and causal StepMLP lacks bidirectional access to downstream contradictions.
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+ & \multicolumn{4}{c}{VersaPRM (Layer 27, $n{=}942$)} & \multicolumn{3}{c}{PRM800K Human (Layer 27, $n{=}2{,}013$)} \\
+\cmidrule(lr){2-5}\cmidrule(lr){6-8}
+Method & All S@1 & Early S@1 & AUROC & Offset & All S@1 & AUROC & Offset \\
+\midrule
+\input{generated/table_ps_survival.tex}
+\end{tabular}
+\caption{Exp 4: Prefix-Supervised Survival across VersaPRM and PRM800K (3-seed means, Layer~27). \textbf{Bold}: best column score among pure-outcome methods. Bidirectional or prior-free prefix survival collapses to a first-step sink; adding $p_0(h_0)$ eliminates both sinks and dominates M1 on both benchmarks.}
+\label{tab:ps_survival}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_ps_survival.pdf}
+\caption{Prefix-Supervised Survival and the Two-Sinks Symmetry (Exp 4). (a) Mean signed offsets across both datasets expose the symmetric first-step sink (\texttt{PS-Bidir}, \texttt{PS-noPrior}) and last-step sink (\texttt{M3-Bidir} on VersaPRM), with \texttt{PS-StepMLP(+prior+pair)} centered near zero bias. (b) Dual-dataset Step AUROC frontier on Layer~27.}
+\label{fig:ps_survival}
+\end{figure}
+
+% ==================== Section 5 ====================
+\section{Synthesis, Limitations, and Next Steps}
+
+\textbf{Unified view of outcome-only survival attribution.} Taken together, Experiments~1--4 establish a tight structural picture of step attribution under $\Lmc$. Marginal survival MIL (\texttt{M3-Bidir/Survival}) recovers 78.4\% of the human-labeled L2 oracle on long early-error chains (PRM800K), because bidirectional context reads downstream contradictions and the survival posterior isolates the earliest fatal step. However, both terminal-only and prefix-supervised survival admit degenerate boundary sinks when architecture and supervision are mismatched: terminal bidirectional survival collapses to $t{=}T$ when final-step errors are frequent (VersaPRM), while prefix-supervised bidirectional survival (or causal survival without $p_0(h_0)$) collapses to $t{=}1$. Causal survival with a prompt prior $p_0(h_0)$ eliminates both sinks and outperforms unconstrained M1 across both datasets, at the cost of trailing bidirectional M3 on long derivations when $\gamma{=}0.5$ over-penalizes clean pre-error prefixes.
+
+\textbf{Limitations.} (1) Both datasets are reasoning-trace proxies rather than tool-using multi-agent trajectories with environment feedback and retry loops. (2) All models used frozen \texttt{Qwen3-8B} embeddings and lightweight heads; end-to-end LoRA, implicit PRMs (M2), and prompted LLM judge baselines remain to be compared. (3) Only PRM800K provides human step labels; VersaPRM step labels are automated.
+
+\textbf{Immediate next steps.}
+\begin{enumerate}
+  \item \textbf{Closing the remaining PRM800K gap without reopening the VersaPRM sink:} Test small prefix weights ($\gamma\in\{0.02,0.05,0.10\}$) with $p_0(h_0)$ and stochastic last-step/step masking on \texttt{M3-Bidir/Survival} so step~$T$ cannot monopolize the survival product while preserving bidirectional context for long derivations.
+  \item \textbf{Missing publication baselines and benchmarks:} Add Implicit PRM (M2), same-size zero-shot LLM judge, ProcessBench (human-labeled math), and a second frozen backbone (e.g.\ Llama-3-8B or Qwen3-4B/14B).
+  \item \textbf{Agentic validation:} Generate $K{=}4$--$8$ rollouts of a reproducible tool-use agent on offline-verifiable tasks (MATH, DABench, SciBench, coding) and validate on human-annotated agent failures.
+\end{enumerate}
+
+\begin{thebibliography}{9}\setlength{\itemsep}{1pt}\small
+\bibitem{dietterich1997mil} T.~G.~Dietterich, R.~H.~Lathrop, and T.~Lozano-P\'erez. Solving the multiple instance problem with axis-parallel rectangles. \emph{Artificial Intelligence}, 89(1--2):31--71, 1997.
+\bibitem{lightman2023} H.~Lightman, V.~Kosaraju, Y.~Burda, et al. Let's Verify Step by Step. \emph{ICLR}, 2024 (arXiv:2305.20050).
+\bibitem{wang2024mathshepherd} P.~Wang, L.~Li, Z.~Shao, et al. Math-Shepherd: Verify and Reinforce LLMs Step-by-step without Human Annotations. \emph{ACL}, 2024.
+\bibitem{zeng2025versaprm} T.~Zeng et al. VersaPRM: Multi-Domain Process Reward Model via Synthetic Reasoning Data. \emph{arXiv:2502.06737}, 2025.
+\bibitem{yeh2026oat} S.~Yeh, Y.~Zhu, S.~Deep, and S.~Li. Tracing Agentic Failure from the Flow of Success. \emph{NeurIPS}, 2026 (arXiv:2607.12747).
+\end{thebibliography}
+
+\end{document}

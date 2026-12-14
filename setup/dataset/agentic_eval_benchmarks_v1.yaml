@@ -1,0 +1,25 @@
+# Zero-shot OOD agentic failure-attribution test suites (Magentic-One family).
+name: Agentic OOD Failure Attribution Benchmarks (Who&When HC, TraceElephant M1 GAIA & AB, MP-Bench M1 GAIA)
+source: ../failure-attribution-research/data/attribution
+benchmarks:
+  who_and_when_hc:
+    path: who_and_when/Who&When/Hand-Crafted
+    n_expected: 58
+    label_type: single_step
+  traceelephant_m1_gaia:
+    path: traceelephant/extracted/data/magentic-runs-gaia
+    n_expected: 74
+    label_type: single_step
+  traceelephant_m1_ab:
+    path: traceelephant/extracted/data/magentic-runs-assistant-bench
+    n_expected: 16
+    label_type: single_step
+    note: excludes 1 run with mistake_step == "none"; parses "Step 36" -> 36
+  mp_bench_m1_gaia:
+    path: mp_bench
+    subset: MAST/traces/MagenticOne_GAIA
+    exclude_who_and_when_duplicates: true
+    n_expected_maj2: 88
+    n_expected_union: 100
+    label_type: multi_step_any_hit
+output_dir: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/eval

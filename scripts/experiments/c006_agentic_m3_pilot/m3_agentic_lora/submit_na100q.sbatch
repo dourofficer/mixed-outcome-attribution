@@ -1,0 +1,15 @@
+#!/bin/bash
+#SBATCH -J c006_m3_ag
+#SBATCH -p NA100q
+#SBATCH --gres=gpu:2
+#SBATCH -n 1
+#SBATCH -c 8
+#SBATCH --mem=96G
+#SBATCH -t 08:00:00
+#SBATCH -o assets/experiments/c006_agentic_m3_pilot/m3_agentic_lora/slurm_%j.out
+
+set -euo pipefail
+module load cuda12.8/toolkit/12.8.1 || true
+
+mkdir -p assets/experiments/c006_agentic_m3_pilot/m3_agentic_lora
+bash scripts/experiments/c006_agentic_m3_pilot/m3_agentic_lora/script.sh

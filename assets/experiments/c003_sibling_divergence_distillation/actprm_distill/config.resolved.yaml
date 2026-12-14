@@ -1,0 +1,105 @@
+setup:
+  dataset:
+    id: actprm_auto_outcome_k2_v1
+    sha256: bb452b56f1367727160d10cdc917b69ada0db71d1d5919654de160ce1d2ae2ee
+    content:
+      name: ActPRM, 12,000 train + 3,000 val + 2,000 test K=2 tasks, automatic outcome
+      source: data/lrm_traces/normalized/actprm/data.jsonl
+      outcome: boxed final answer extracted from last 2 steps matched to metadata.gold_answer
+        (LaTeX norm + sympy)
+      step_labels: first_error_step (automatic, first-error-only; evaluation only)
+      filter:
+        min_steps: 3
+        max_steps: 30
+        max_chars: 12000
+        exact_k: 2
+      seed: 20261206
+      splits:
+        train_mc:
+          tasks: 12000
+          k: 2
+        val:
+          tasks: 3000
+          k: 2
+        test:
+          tasks: 2000
+          k: 2
+      splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+  model:
+    id: qwen3_8b_frozen_v1
+    sha256: ef62fa14f106174b5e81d0c007a7bcbc5868c855a627942d9aee9b37ec4194c1
+    content:
+      name: Qwen3-8B, frozen, mean-pooled step embeddings
+      path: /export/home3/thanhdo/hub/Qwen/Qwen3-8B
+      n_layers: 36
+      hidden_size: 4096
+      dtype: bf16
+      attn_implementation: flash_attention_2
+      max_seq_len: 4096
+      format: '"Problem:\n{prompt}\n\n", then "Step {k}:\n{step}\n\n" per step; no
+        special tokens'
+      pooling: mean of the hidden states over the tokens of the prompt (h_0) and of
+        each step (h_t)
+      layers:
+        '0.5': 18
+        '0.75': 27
+  metric:
+  - id: first_error_step_val_v1
+    sha256: 08088a8590f25dc2c2b586ed036cb9601ee251ca699fa9d98e57285a1707552e
+    content:
+      name: first-error localisation on the validation split, all and early failed
+        traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed validation trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+  - id: first_error_step_v1
+    sha256: a42e3716c539f9b6a5fe7c8300de194a21dfefbecf15e4cb43d49d067d74808f
+    content:
+      name: first-error localisation, all and early failed traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed test trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+params:
+  embedding: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_L27.npz
+  comparator_dir: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator
+  epochs: 40
+  test_seeds:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 9
+  test_recipes:
+  - arch: StepMLP
+    conf_weight: false
+  - arch: StepBiTransformer
+    conf_weight: false
+  - arch: StepBiTransformer
+    conf_weight: true

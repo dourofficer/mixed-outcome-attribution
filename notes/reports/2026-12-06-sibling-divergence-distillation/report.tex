@@ -1,0 +1,303 @@
+% Sibling-Contrastive Distillation for Failure Attribution Without Step Labels.
+% Build: ./build.sh   (make_assets.py writes generated/ and figures/ first; pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.4cm,top=1.1cm,bottom=1.3cm,footskip=0.7cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{framed}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.12}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{7pt plus 2pt minus 1pt}{2.5pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{5pt plus 2pt minus 1pt}{1.5pt}{\small\sffamily\bfseries\color{ink}}}
+\renewcommand\paragraph{\@startsection{paragraph}{4}{\z@}{3pt plus 1pt}{-0.5em}{\small\bfseries}}
+\renewcommand\refname{\normalsize\sffamily\bfseries\color{secblue} References}
+\makeatother
+
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\Lmc}{\mathbf{L1}_{\mathrm{MC}}}
+\newcommand{\phat}{\hat{p}}
+\newenvironment{algobox}[1]{\par\vspace{4pt}\begin{minipage}{\textwidth}\small\hrule height 0.8pt\vspace{3pt}\textbf{#1}\vspace{3pt}\hrule\vspace{4pt}}
+  {\vspace{4pt}\hrule height 0.8pt\end{minipage}\par\vspace{4pt}}
+\newcommand{\AL}[3]{\makebox[1.8em][r]{\footnotesize #1:}\hspace{0.6em}\hspace{#2\dimexpr 1.4em\relax}#3\par\vspace{1.5pt}}
+\newcommand{\AIN}[2]{\textbf{#1}\hspace{0.5em}#2\par\vspace{1.5pt}}
+\newcommand{\cmt}[1]{\hfill{\footnotesize\itshape #1}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Sibling-Contrastive Distillation for Failure Attribution Without Step Labels}\\[2pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 6 December 2026.}}
+
+\section{Problem Formulation}
+For each of $N$ training tasks $x_i$ with a verifiable final answer $a_i^\star$, we collect $K$ independent root-level rollouts from step~1:
+\[
+\mathcal{D}=\Bigl\{\bigl(x_i,\;\{(\tau_{i,k},\,y_{i,k})\}_{k=1}^{K}\bigr)\Bigr\}_{i=1}^{N},
+\qquad \tau_{i,k}=(s_1,\dots,s_{T_{i,k}}),
+\qquad y_{i,k}=\ind\bigl[\mathrm{ans}(\tau_{i,k})=a_i^\star\bigr]\in\{0,1\}.
+\]
+No step-level annotations are available during training or validation, no intermediate checkpointing or prefix resampling is used, and the attributor never receives the gold answer text $a_i^\star$. Tasks whose empirical pass rate $\phat_i=\frac{1}{K}\sum_{k=1}^{K}y_{i,k}$ lies strictly in $(0,1)$ form \emph{mixed-outcome groups} containing both passing rollouts $\mathcal{P}_i=\{\tau_{i,k}:y_{i,k}=1\}$ and failing rollouts $\mathcal{F}_i=\{\tau_{i,k}:y_{i,k}=0\}$ for the exact same task $x_i$.
+
+At test time, the model receives a single failed trace $(x,\tau^-)$ with $T$ steps and outputs per-step blame scores $(z_1,\dots,z_T)\in\mathbb{R}^T$; no passing siblings are available at test time. Evaluation compares the predicted earliest error $\hat{t}=\arg\max_{t\in\{1,\dots,T\}} z_t$ against the ground-truth first-error step $t^\star\in\{1,\dots,T\}$ on held-out tasks disjoint from training and validation. We report:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{Step@1} (all failed traces, and \emph{early} failures with $t^\star<T$ to guard against last-step collapse),
+  \item \textbf{Step@1$\pm$1} (fraction with $|\hat{t}-t^\star|\le 1$),
+  \item \textbf{First-error AUROC} (per-trace ranking of $t^\star$ against the remaining $T-1$ steps), and
+  \item \textbf{Mean signed offset} $\mathbb{E}[\hat{t}-t^\star]$ (negative indicates early bias, positive indicates late bias).
+\end{itemize}
+We also stratify test performance into \emph{mixed test tasks} ($\phat_i>0$) and \emph{always-fail test tasks} ($\phat_i=0$) to verify generalization to hard problems that never admit a passing sibling.
+
+\textbf{Research question.} At a fixed rollout budget $N\cdot K$ and with zero step labels, does contrasting each training failure against a same-task passing sibling—and distilling the resulting soft step distributions into a single-trace student—outperform both $K{=}1$ single-trace distillation and representation-based outcome-only scorers?
+
+\section{Method}
+Prior outcome-only methods pool binary trajectory outcomes across tasks (via prefix value probes or discrete-time survival models) and barely exploit cross-rollout contrast within the same task. Our method separates \emph{training-time sibling comparison} from \emph{test-time single-trace inference} in two stages (Algorithm~1).
+
+\subsection{Stage 1: Training-time sibling contrast}
+For every failed rollout $\tau^-=(s_1,\dots,s_T)$ belonging to a mixed-outcome training task $x_i$ ($\mathcal{P}_i\neq\emptyset$), we select the single closest passing sibling $\tau^+\in\mathcal{P}_i$ using only cached frozen step embeddings (standardized on training statistics, zero step labels):
+\[
+\tau^+=\arg\max_{\tau\in\mathcal{P}_i}\;\frac{1}{T}\sum_{t=1}^{T}\max_{u\in\{1,\dots,|\tau|\}}\cos\bigl(\tilde{h}_t(\tau^-),\,\tilde{h}_u(\tau)\bigr),
+\]
+subject to a combined character length cap so the pair fits comfortably in context.
+
+A frozen language model comparator then reads $(x_i,\tau^+,\tau^-)$—without any gold-answer text—and assigns an exact log-probability score $\ell_k=\log P(\text{``Step }k\text{''}\mid x_i,\tau^+,\tau^-)$ to every step index $k\in\{1,\dots,T\}$. To prevent multi-digit prefix collisions (e.g.\ ``Step 1'' matching ``Step 12''), each candidate score includes the log-probability that the token immediately following $k$ is not an ASCII digit. Because all $T$ candidates share the exact same prompt prefix, the prefix KV cache is computed once and cropped after each 1--3 token candidate, yielding exact equivalence to full-prefix scoring (verified to $10^{-4}$) at roughly $10$--$20\times$ higher throughput.
+
+We study two comparator modes:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{Direct mode} (\texttt{enable\_thinking=False}): the passing sibling is placed \emph{before} the failed attempt, and candidate log-probabilities are read directly after the assistant prefix ``\texttt{Step}'' in a single forward pass.
+  \item \textbf{Reasoning mode} (\texttt{enable\_thinking=True}): the comparator generates up to 2{,}048 thinking tokens before forcing ``\texttt{</think>\textbackslash n\textbackslash nStep}'' and scoring candidates. In addition to the initial prompt placing a numbered sibling before the failed trace (v1), we evaluate three anti-anchoring prompt designs (v2): \emph{Fix~1} places the passing sibling \emph{after} the failed trace as unnumbered prose; \emph{Fix~2} appends only the sibling's concluding step; and \emph{Fix~3} splits the 2{,}048-token budget into an independent 1{,}280-token single-trace pass followed by a 768-token sibling cross-check turn.
+\end{itemize}
+
+\subsection{Stage 2: Confidence-weighted single-trace distillation}
+Raw teacher log-probabilities $\ell=(\ell_1,\dots,\ell_T)$ are converted into a target step distribution $q_t=\mathrm{softmax}(\ell/\tau)_t$ at temperature $\tau>0$ and an inverse-entropy confidence weight
+\[
+w(\ell)=\max\!\Bigl(0.05,\;1-\frac{H(q)}{\log T}\Bigr),\qquad H(q)=-\sum_{t=1}^{T}q_t\log q_t\in[0,\log T],
+\]
+which down-weights high-entropy traces where the comparator is uncertain while remaining strictly label-free. A lightweight single-trace student $f_\theta(h_0,h_1,\dots,h_T)\in\mathbb{R}^T$ over frozen step embeddings is trained to minimize confidence-weighted soft cross-entropy over valid steps:
+\[
+\mathcal{L}(\theta;B)=\frac{\sum_{j\in B} w_j\,\bigl(-\sum_{t=1}^{T_j} q_{j,t}\log\mathrm{softmax}(f_\theta(\tau_j^-))_t\bigr)}{\sum_{j\in B} w_j}.
+\]
+Early stopping monitors unweighted validation soft cross-entropy against validation pseudo-labels from the same teacher, so zero step labels enter training, hyperparameter tuning, or model selection.
+
+\begin{algobox}{Algorithm 1\quad Training-Time Sibling Contrast $\to$ Single-Trace Distillation}
+\AIN{Input:}{mixed-outcome training corpus $\mathcal{D}$; frozen LLM comparator $\mathcal{M}$; frozen step-embedding encoder $\mathcal{E}$; temperature $\tau$}
+\AL{1}{0}{Extract frozen prompt and step embeddings $(h_0,h_1,\dots,h_T)=\mathcal{E}(x,\tau)$ for all traces; standardize on training split}
+\AL{2}{0}{\textbf{for} each mixed-outcome training task $x_i$ ($\mathcal{P}_i\neq\emptyset$, $\mathcal{F}_i\neq\emptyset$) and each failed trace $\tau^-\in\mathcal{F}_i$ \textbf{do}}
+\AL{3}{1}{Select closest passing sibling $\tau^+\in\mathcal{P}_i$ by mean max-step cosine similarity in standardized embedding space}
+\AL{4}{1}{Score all steps $\ell_k=\log P_{\mathcal{M}}(\text{``Step }k\text{''}\mid x_i,\tau^+,\tau^-)$ for $k=1,\dots,T$ via KV-cached prefix reuse}
+\AL{5}{1}{Compute soft target $q=\mathrm{softmax}(\ell/\tau)$ and confidence weight $w=\max(0.05,\,1-H(q)/\log T)$}
+\AL{6}{0}{\textbf{end for}}
+\AL{7}{0}{Train single-trace student $f_\theta$ on frozen embeddings of failed traces with $\mathcal{L}(\theta)$, early-stopping on val teacher CE}
+\AL{8}{0}{\textbf{return} single-trace scorer $f_\theta$\cmt{at test time, evaluates $(x,\tau^-)$ with zero siblings and one lightweight forward pass}}
+\end{algobox}
+
+\section{Experimental Setup}
+\subsection{Datasets}
+We evaluate on three chain-of-thought benchmarks with strictly task-disjoint training, validation, and test splits (Table~\ref{tab:splits}). All training and validation binary outcomes $y_{i,k}$ are computed strictly from automatic final-answer matching against $a_i^\star$ without touching step labels.
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{PRM800K} \cite{lightman2023}: competition math solutions with human step-level ratings ($t^\star$ is the first step rated $-1$). The training split contains 1{,}500 tasks (up to 8 solutions per task; 9.7\% pass rate; 760 mixed tasks). Evaluation uses all 2{,}013 labeled failed traces of the official test split (97.2\% early errors; 963 mixed-task and 1{,}050 always-fail test traces).
+  \item \textbf{ActPRM} \cite{duan2025}: math solutions with automatic first-error annotations (92.7\% early errors). From 198{,}558 filtered $K{=}2$ tasks (3--30 steps, $\le$12{,}000 characters), we sample task-disjoint splits of 12{,}000 train, 3{,}000 validation, and 2{,}000 test tasks (37.6\% pass rate under boxed-answer LaTeX/SymPy matching). For the exact 24{,}000-rollout $K{=}1$ budget comparison, we sample an additional 12{,}000 strictly disjoint training tasks ($K{=}1$ rollout each; 63.5\% failure rate, 7{,}603 embedded failures) and combine them with one rollout per task from the original 12{,}000 training tasks.
+  \item \textbf{VersaPRM} \cite{zeng2025}: 14-domain MMLU-Pro multiple-choice reasoning traces with automatic step labels (1{,}000 training, 250 validation, and 250 test tasks, $K{=}8$ rollouts each; 52.4\% pass rate; 71.1\% of test failures are early and 28.9\% occur at the final step).
+\end{itemize}
+\textbf{Root-level independence check.} Across same-task passing and failing pairs, exact Step-1 text overlap is 1.8\% on PRM800K, 2.1\% on VersaPRM, and 12.4\% on ActPRM; exact Step 1--2 overlap is 0.0\% on PRM800K and VersaPRM and 1.5\% on ActPRM, confirming genuinely independent root-level rollouts rather than branched-prefix trees.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}lrrrrrrr@{}}
+\toprule
+Dataset & Train tasks ($K$) & Traces & Mixed / $\phat{=}0$ fails & Val mixed & Test fails & Early & Test mix / $\phat{=}0$ \\
+\midrule
+PRM800K & 1{,}500 ($\le 8$) & 8{,}301 & 2{,}726 / 4{,}771 & 567 & 2{,}013 (human) & 1{,}957 (97.2\%) & 963 / 1{,}050 \\
+ActPRM & 12{,}000 ($2$) & 23{,}951 & 1{,}638 / 13{,}301 & 341 & 1{,}716 (auto) & 1{,}590 (92.7\%) & 223 / 1{,}493 \\
+\quad\emph{+ extra $K{=}1$} & +12{,}000 ($1$) & +12{,}000 & -- / 7{,}603 & -- & \emph{(same test)} & \emph{(same)} & \emph{(same)} \\
+VersaPRM & 1{,}000 ($8$) & 8{,}000 & 2{,}228 / 1{,}584 & 505 & 942 (auto) & 670 (71.1\%) & 538 / 404 \\
+\bottomrule
+\end{tabular}
+\caption{Task-disjoint splits after embedding length filtering ($\le$4{,}096 tokens). Step labels are never read on training splits and are used only for offline audit on validation and locked final evaluation on test.}
+\label{tab:splits}
+\end{table}
+
+\subsection{Pipeline}
+The pipeline has a training-time branch that uses same-task passing siblings and a single-trace test-time path that uses none:
+\[
+\begin{aligned}
+\text{Train time:}\quad &(x_i,\tau^+_i,\tau^-_i)\ \xrightarrow{\ \text{LLM comparator}\ }\ (q_i,w_i);\qquad (x_i,\tau^-_i)\ \xrightarrow{\ \text{frozen L27}\ }\ (h_0,\dots,h_T)\ \xrightarrow{\ \text{soft CE}\ }\ f_\theta, \\
+\text{Test time:}\quad &(x,\tau^-)\ \xrightarrow{\ \text{frozen L27}\ }\ (h_0,\dots,h_T)\ \xrightarrow{\ f_\theta\ }\ (z_1,\dots,z_T).
+\end{aligned}
+\]
+Because the student $f_\theta$ takes only the single failed trace's embeddings as input, inference costs one forward pass through a 2M-parameter head (milliseconds on top of cached embeddings) and requires no sibling rollouts.
+
+\subsection{Compared methods}
+We compare Stage-1 teachers on validation mixed failures and Stage-2 single-trace students on locked test splits (Table~\ref{tab:methods}). All methods share the exact same frozen \texttt{Qwen3-8B} backbone \cite{qwen3} and Layer-27 step-embedding cache.
+
+\begin{table}[H]
+\centering\small\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llp{0.56\textwidth}@{}}
+\toprule
+Stage & Method & Supervision and description \\
+\midrule
+Stage 1 & Embedding divergence & Zero-LLM cosine similarity between $\tau^-$ and same-task $\tau^+$ (state/transition, neg-sim / drop / changepoint readouts) \\
+(val audit) & Single vs.\ Sibling direct & \texttt{Qwen3-8B} direct mode (\texttt{enable\_thinking=False}), $(x,\tau^-)$ vs.\ $(x,\tau^+,\tau^-)$ (1 sibling or 3-sibling ensemble) \\
+ & Single vs.\ Sibling reasoning & \texttt{Qwen3-8B} thinking mode (2{,}048-token budget): single-trace, v1 sibling-before-fail, and v2 anti-anchoring Fixes 1--3 \\
+\midrule
+Stage 2 & Outcome-only baselines & Label-free representation scorers trained on all binary outcomes: per-step prefix value probe (relative drop) and factorised prefix-survival model (first-error posterior), chosen per dataset via terminal-AUROC-gated minimum boundary excess \\
+(locked & Zero-shot direct LLM judge & \texttt{Qwen3-8B} single-trace direct judge evaluated directly on test text (no training) \\
+10-seed & $K{=}1$ distilled student & Student distilled from \texttt{single\_direct} pseudo-labels on mixed fails, all fails ($\phat{\ge}0$), or true $K{=}1$ fixed budgets ($24\mathrm{k}{\times}1$, $1{,}500{\times}1$) \\
+test) & Hybrid distilled student & Student trained on 100\% of fails: \texttt{sibling1\_direct} on mixed tasks + \texttt{single\_direct} on $\phat{=}0$ tasks (mixed weight $w\in\{1,2,4\}$) \\
+ & Sibling distilled student & Student distilled strictly from \texttt{sibling1\_direct} pseudo-labels on mixed-outcome training tasks \\
+ & \emph{Step-label oracles} & Same student architecture trained directly on ground-truth first-error step labels (mixed training tasks only, or all training tasks) \\
+\bottomrule
+\end{tabular}
+\caption{Summary of Stage-1 comparator modes and Stage-2 single-trace methods evaluated.}
+\label{tab:methods}
+\end{table}
+
+\subsection{Implementation details}\label{sec:impl}
+\textbf{Backbone and frozen embeddings.} All experiments use \texttt{Qwen3-8B} (36 layers, hidden size $d{=}4{,}096$, \texttt{bf16}, FlashAttention-2). Traces are formatted as ``\texttt{Problem:\textbackslash n\{prompt\}\textbackslash n\textbackslash n}'' followed by ``\texttt{Step k:\textbackslash n\{step\}\textbackslash n\textbackslash n}'' without special tokens; traces exceeding 4{,}096 tokens are dropped. Hidden states from Layer~27 (75\% depth) are mean-pooled over the tokens of the prompt ($h_0$) and each step ($h_t$) and standardized channel-wise using training statistics only. Because \texttt{bf16} FlashAttention-2 right-padding caused minor drift on short LaTeX spans, PRM800K and ActPRM embeddings are extracted unbatched (\texttt{batch\_size=1}).
+
+\textbf{Student architectures.} Both single-trace student heads take standardized Layer-27 embeddings as input and output one scalar logit per step:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{StepMLP} (2{,}164{,}481 parameters): 2-layer MLP ($8{,}192\to 256\to 256\to 1$, LayerNorm, GELU, dropout 0.2) applied independently to each step's local state and difference $[h_t,\,h_t-h_{t-1}]$.
+  \item \textbf{StepBiTransformer} (2{,}104{,}833 parameters): linear projection $4{,}096\to 256$ (LayerNorm, GELU, dropout 0.2), 2-state prompt/step type embedding (no step-index positional embedding), 2 pre-norm bidirectional Transformer encoder layers (4 heads, FFN width 512, dropout 0.2), and a linear output head over steps $1\dots T$.
+\end{itemize}
+
+\textbf{Optimisation and hyperparameter selection protocol.} All students are trained with AdamW (learning rate $3\times 10^{-4}$, weight decay $10^{-2}$, gradient-norm clip 1.0, batch size 64, up to 40 epochs, early stopping with patience 7 on validation teacher soft cross-entropy). On PRM800K and VersaPRM validation splits (3 seeds: 0--2), we swept an 8-configuration grid crossing architecture (\texttt{StepMLP}, \texttt{StepBiTransformer}), target temperature ($\tau\in\{1.0, 0.5\}$), soft vs.\ hard targets, and confidence weighting $w(\ell)$. On PRM800K validation, \texttt{StepBiTransformer} outperformed \texttt{StepMLP} (0.398 vs.\ 0.389 Step@1; 1.670--1.698 vs.\ 1.709--1.757 val CE) and $\tau{=}1.0$ soft targets with confidence weighting tied for highest Step@1 (0.398, 0.810 AUROC) while avoiding the higher val CE of hard targets (1.731). We therefore locked three recipes before touching any test split—primary \texttt{StepBiTransformer} ($\tau{=}1$ soft + confidence weighting), unweighted \texttt{StepBiTransformer} ($\tau{=}1$ soft), and \texttt{StepMLP} ($\tau{=}1$ soft)—and transferred them untouched (zero retuning) to ActPRM and to all fixed-budget regimes, reporting mean $\pm$ standard deviation over 10 seeds (0--9).
+
+\textbf{Reasoning sampling.} All reasoning-mode audits use \texttt{Qwen3-8B}'s recommended sampling settings (temperature 0.6, top-$p$ 0.95, top-$k$ 20, fixed seed 0, cap 2{,}048 thinking tokens) on identical stratified 120-trace validation subsets per dataset.
+
+\section{Results}
+\subsection{Stage 1: Training-time comparator audit and reasoning anchoring}
+Table~\ref{tab:stage1_direct} summarizes the zero-LLM embedding divergence and direct-mode comparator audit on all mixed-task labeled validation failures across all three datasets.
+
+\begin{table}[H]
+\centering\small\setlength{\tabcolsep}{5pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Dataset ($n$) & Stage-1 teacher mode & Step@1, all & Step@1, early & Step@1$\pm$1 & AUROC (1st) & Offset \\
+\midrule
+\input{generated/table_stage1_direct.tex}
+\end{tabular}
+\caption{Stage-1 validation audit on mixed-task labeled failures (direct mode and embedding cosine divergence, zero step labels, zero gold-answer text). \textbf{Bold}: best Step@1 and AUROC per dataset.}
+\label{tab:stage1_direct}
+\end{table}
+
+\emph{Unsupervised embedding divergence is too weak for free-form math CoT.} Although same-task cosine similarity slightly outperforms a global passing-step bank (+1.0 to +3.8 pts), its absolute Step@1 (0.146--0.194) is far below outcome-only baselines because valid sibling rollouts often take different solution paths from Step~1 while subtle algebraic slips stay close in embedding space.
+
+\emph{Direct-mode sibling comparison yields large gains on both math CoT benchmarks with one sibling.} Showing a single closest passing sibling (\texttt{sibling1\_direct}) lifts validation Step@1 by \textbf{+6.3 pts} on PRM800K (0.376$\to$0.439, AUROC 0.757$\to$0.796) and \textbf{+3.6 pts} on ActPRM (0.413$\to$0.449; +4.1 pts on early errors, offset $+0.01$). Ensembling up to 3 siblings gives no gain over the top-1 sibling (0.437 vs.\ 0.439 on PRM800K; 0.226 vs.\ 0.232 on VersaPRM). On multi-domain VersaPRM, however, direct sibling comparison adds only +0.8 pts (0.224$\to$0.232) and stays strongly early-biased (offset $-2.70$).
+
+\emph{Reasoning mode: premature anchoring bug, anti-anchoring recovery, and causal-attention ordering inversion} (Table~\ref{tab:stage1_reasoning}, Figure~\ref{fig:stage1_audit}). In thinking mode (2{,}048 tokens), naively prepending a full numbered passing sibling (v1) drops accuracy by \textbf{$-12.5$ pts} on PRM800K (0.717$\to$0.592) and \textbf{$-11.7$ pts} on ActPRM (0.700$\to$0.583). Error analysis shows that 13 of 22 PRM800K regressions and 18 of 23 ActPRM regressions predict an \emph{earlier} step than $t^\star$ while closing thinking early (53\% vs.\ 25\% on PRM800K; 44\% vs.\ 12\% on ActPRM): the model anchors on the top reference proof and flags valid alternative derivations as errors.
+
+All three anti-anchoring v2 fixes confirm this diagnosis 2-for-2: placing unnumbered sibling prose after the failed trace (Fix~1) or keeping only its concluding step (Fix~2) recovers +8.3 to +9.2 pts on both datasets, and budget-matched two-stage verification (Fix~3: 1{,}280 independent tokens + 768 sibling cross-check tokens) recovers \textbf{+10.0 pts} on PRM800K (0.592$\to$0.692) and \textbf{+12.5 pts} on ActPRM (0.583$\to$0.708, lifting +6.6 pts above its own Stage-1 0.642 and slightly surpassing single-trace 0.700).
+
+Crucially, Figure~\ref{fig:stage1_audit}(b) exposes a \textbf{causal-attention ordering inversion}: moving the sibling \emph{after} the failed trace fixes reasoning anchoring, yet completely erases the direct-mode sibling gain (PRM800K direct drops 0.439$\to$0.358; ActPRM drops 0.449$\to$0.372) because in a zero-thinking causal pass, failed-trace tokens can only attend to the passing sibling when the sibling precedes them. Finally, even after eliminating anchoring, budget-matched sibling reasoning (0.692 / 0.708) essentially ties single-trace reasoning (0.717 / 0.700) on self-contained math problems, where 2{,}048 thinking tokens already allow \texttt{Qwen3-8B} to re-derive the solution from scratch.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.8pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Dataset ($n$) & Reasoning prompt (2{,}048-token budget) & Step@1, all & Step@1, early & AUROC (1st) & Offset & Closed / Tok \\
+\midrule
+\input{generated/table_stage1_reasoning.tex}
+\end{tabular}
+\caption{Stage-1 reasoning audit and anti-anchoring prompt fixes on identical 120-trace validation subsets (PRM800K and ActPRM). Closed / Tok: fraction of traces emitting \texttt{</think>} before the cap and mean total thinking tokens.}
+\label{tab:stage1_reasoning}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig1_stage1_audit.pdf}
+\caption{Stage-1 comparator audit. (a)~Anti-anchoring v2 fixes recover $+8.3$ to $+12.5$ pts over the v1 sibling-before-fail reasoning prompt on both PRM800K and ActPRM, reaching parity with single-trace reasoning. (b)~Exact ordering inversion between direct mode (which requires sibling-before-fail for causal attention) and reasoning mode (which requires sibling-after/two-stage to prevent premature anchoring).}
+\label{fig:stage1_audit}
+\end{figure}
+
+\subsection{Stage 2: Single-trace distillation on locked test splits}
+Table~\ref{tab:stage2_main} and Figure~\ref{fig:stage2_distill} report locked 10-seed test results when distilling direct-mode pseudo-labels from mixed-outcome training tasks into single-trace students.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Dataset & Single-trace method (frozen Layer-27) & Step@1, all & Step@1, early & AUROC & Offset & Mixed & Hard $\phat{=}0$ \\
+\midrule
+\input{generated/table_stage2_main.tex}
+\end{tabular}
+\caption{Locked 10-seed single-trace test evaluation across PRM800K, ActPRM, and VersaPRM (zero step labels, zero gold-answer text, zero test-time siblings). Mixed / Hard $\phat{=}0$: test Step@1 stratified by whether the test task has a passing rollout. \textbf{Bold}: best label-free method per dataset.}
+\label{tab:stage2_main}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig2_stage2_distill.pdf}
+\caption{Locked 10-seed single-trace test Step@1 across all three benchmarks (error bars: $\pm 1$ SD over 10 seeds; dotted line: step-label oracle trained on all training traces). Sibling distillation wins decisively on both math CoT benchmarks (PRM800K and ActPRM) and loses on multi-domain VersaPRM where Stage-1 direct sibling contrast added only $+0.8$ pts while sharpening overconfidently.}
+\label{fig:stage2_distill}
+\end{figure}
+
+\emph{2-for-2 replication on math CoT with one locked recipe.} Using the exact same locked recipe (\texttt{StepBiTransformer}, $\tau{=}1$ soft targets with confidence weighting), sibling-contrastive distillation beats every label-free alternative on both math benchmarks:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{PRM800K (human labels, $n{=}2{,}013$):} reaches \textbf{0.397 $\pm$ 0.008} Step@1 (0.813 AUROC, offset $+0.31$), beating matched $K{=}1$ distillation by \textbf{+5.0 pts} (0.347; +4.6 pts over best $K{=}1$ 0.351, $>5\sigma$), beating the label-free outcome-only survival winner by \textbf{+6.5 pts} (0.332), beating the zero-shot direct LLM judge by \textbf{+7.7 pts} (0.320) at a fraction of test-time compute, and closing 64\% of the gap from outcome-only to the mixed-train step-label oracle (0.434).
+  \item \textbf{ActPRM (automatic labels, $n{=}1{,}716$, zero retuning):} reaches \textbf{0.428 $\pm$ 0.010} Step@1 (0.816 AUROC, offset $-0.02$), beating matched $K{=}1$ distillation by \textbf{+3.8 pts} (0.390; +3.0 pts over best $K{=}1$ 0.398), beating the zero-shot direct LLM judge by \textbf{+4.9 pts} (0.379), beating outcome-only representation scorers by \textbf{+25.0 pts} (0.178), and landing within 2.0 pts of the mixed-train step-label oracle (0.448; closing 92.6\% of the gap).
+  \item \textbf{Generalization to hard always-fail ($\phat{=}0$) test tasks:} even on test problems that never admit a passing rollout, the sibling gain transfers completely—\textbf{0.377} vs.\ 0.331 (+4.6 pts) on PRM800K ($n{=}1{,}050$) and \textbf{0.424} vs.\ 0.381 (+4.3 pts) on ActPRM ($n{=}1{,}493$).
+\end{itemize}
+
+\emph{Negative result on VersaPRM and its calibration cause.} On multi-domain VersaPRM, sibling distillation trails $K{=}1$ distillation (0.289 vs.\ 0.339 early Step@1; 0.206 vs.\ 0.241 all, though AUROC is slightly higher at 0.498 vs.\ 0.485). Training pseudo-label diagnostics pinpoint why: on VersaPRM, \texttt{sibling1\_direct} barely improved accuracy (+0.8 pts to 0.232) while becoming substantially sharper and more overconfident on training traces (mean normalized entropy $0.300$ and $\max_t q_t = 0.767$, vs.\ $0.420$ and $0.689$ for \texttt{single\_direct}), whereas on PRM800K and ActPRM both teachers stayed well-calibrated (ActPRM: $\max_t q_t = 0.560$ vs.\ $0.531$). In addition, both direct teachers almost never blame step $T$ on VersaPRM (0.2--1.3\% of training predictions), depressing All Step@1 where 28.9\% of automatic labels sit at the last step.
+
+\subsection{Fixed rollout-budget comparison}
+In Table~\ref{tab:stage2_main}, $K{=}1$ distillation was restricted to mixed-task failures to match sibling distillation trace-for-trace. At a fixed rollout budget $N\cdot K$, however, a $K{=}1$ method does not need passing siblings: it can pseudo-label \emph{all} failed traces in the training corpus (including $\phat_i{=}0$ tasks: $2.7\times$ more traces on PRM800K and $9.1\times$ more on ActPRM), or spend the same total rollouts on $K\times$ more distinct tasks. Table~\ref{tab:fixed_budget} and Figure~\ref{fig:fixed_budget} test this directly across 10 seeds.
+
+\begin{table}[H]
+\centering\scriptsize\setlength{\tabcolsep}{3.4pt}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+Dataset (budget) & Training regime & $n_{\text{train}}$ & Step@1, all & Step@1, early & AUROC & Offset & Mixed & Hard $\phat{=}0$ \\
+\midrule
+\input{generated/table_fixed_budget.tex}
+\end{tabular}
+\caption{Fair fixed-rollout-budget comparison on locked 10-seed test splits (locked \texttt{StepBiTransformer} soft+cw recipe unless noted; best alternative $K{=}1$ recipe also shown where higher). \textbf{Bold}: best regime per budget block.}
+\label{tab:fixed_budget}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_fixed_budget.pdf}
+\caption{Fixed rollout-budget comparison and mechanism. (a)~At identical total rollout budgets ($8{,}301$ on PRM800K; $24{,}000$ on ActPRM), sibling distillation on mixed tasks alone beats both full-budget $K{=}1$ (all fails / $24\mathrm{k}{\times}1$) and hybrid training on 100\% of fails. (b)~Validation teacher Step@1 explains the double benefit of $K{>}1$ mixed-outcome rollouts: discarding noisy $\phat{=}0$ tasks improves single-trace teacher quality, and same-task sibling contrast adds a second gain on top.}
+\label{fig:fixed_budget}
+\end{figure}
+
+\emph{Giving $K{=}1$ all failed traces or $2\times$ more distinct tasks does not close the gap—it degrades $K{=}1$.}
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{PRM800K (8{,}301 rollouts):} Adding the 4{,}771 $\phat{=}0$ failures drops $K{=}1$ distillation from 0.353 to \textbf{0.339} (AUROC 0.778$\to$0.739, offset $+0.40\to+0.94$). Hybrid training on all 7{,}497 failures recovers to 0.387, while \texttt{sibling1\_mixed} (2{,}726 traces, $2.7\times$ less teacher compute) reaches \textbf{0.398 $\pm$ 0.007}—beating full-budget \texttt{k1\_single\_all} by \textbf{+5.9 pts (+0.073 AUROC)} overall and by \textbf{+5.4 pts} on hard $\phat{=}0$ test tasks (0.375 vs.\ 0.321). At a strict 1{,}500-rollout sub-budget ($263\text{ tasks}\times\text{all rollouts}$ vs.\ $1{,}500\text{ tasks}\times 1$), hybrid still beats $K{=}1$ by +1.8 to +2.7 pts (0.363 vs.\ 0.336--0.345).
+  \item \textbf{ActPRM (exact 24{,}000-rollout budget):} Spending all 24{,}000 rollouts on 24{,}000 distinct tasks ($K{=}1$, $n{=}15{,}072$ fails) yields 0.388 $\pm$ 0.007 with the locked recipe (0.393 best across architectures). Hybrid $12\mathrm{k}{\times}2$ lifts this to 0.408, and \texttt{sibling1\_mixed} (only 1{,}638 mixed fails—\textbf{9.1$\times$ less teacher compute}) reaches \textbf{0.429 $\pm$ 0.007}, beating \texttt{k1\_single\_24kx1} by \textbf{+4.1 pts (+0.047 AUROC)} (+3.6 pts over best $24\mathrm{k}{\times}1$) and beating every $K{=}1$ baseline on hard $\phat{=}0$ test tasks (0.425 vs.\ 0.374--0.386).
+\end{itemize}
+
+\emph{Mechanism: the double benefit of $K{>}1$ mixed-outcome rollouts.} Measuring \texttt{single\_direct} on validation tasks split by $\phat_i$ (Figure~\ref{fig:fixed_budget}(b)) explains why adding $\phat{=}0$ failures hurts: on PRM800K, \texttt{single\_direct} falls from \textbf{0.376} (offset $+0.02$) on mixed validation tasks ($n{=}567$) to \textbf{0.300} (offset $+1.38$) on $\phat{=}0$ tasks ($n{=}789$); on ActPRM it falls from \textbf{0.413} ($n{=}341$) to \textbf{0.394} ($n{=}2{,}237$). Sampling $K{>}1$ rollouts per task therefore yields two compounding gains: (1)~a \emph{label-free quality filter} that discards harder $\phat{=}0$ tasks whose single-trace pseudo-labels are noisy and late-drifting, and (2)~same-task \emph{sibling contrast} that boosts teacher accuracy further (to 0.439 / 0.449) on the retained mixed tasks.
+
+\section{Summary and Limits}
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Decisive, budget-fair $K{>}1$ win on math CoT.} Across both PRM800K (human labels) and ActPRM (automatic labels, zero retuning), one locked single-trace distillation recipe beats $K{=}1$ distillation at identical total rollout budgets by \textbf{+5.9 pts} on PRM800K (0.398 vs.\ 0.339, +0.073 AUROC) and \textbf{+4.1 pts} on ActPRM (0.429 vs.\ 0.388 vs.\ $24\mathrm{k}{\times}1$, +0.047 AUROC) while using $2.7\times$ to $9.1\times$ less teacher pseudo-labeling compute, and transfers cleanly to hard $\phat{=}0$ test tasks (+4.3 to +5.4 pts).
+  \item \textbf{Double benefit of mixed-outcome grouping.} $K{>}1$ rollouts simultaneously filter out noisy $\phat{=}0$ tasks (which actively degrade $K{=}1$ distillation) and supply same-task passing siblings for sharper error contrast.
+  \item \textbf{Direct vs.\ reasoning prompt-ordering inversion.} Fixing premature anchoring in thinking mode (moving the sibling after the failed trace or using a two-stage 1{,}280+768 check) recovers +10.0 to +12.5 pts over naive sibling-before-fail reasoning, whereas direct mode requires sibling-before-fail so causal attention can cross-reference the passing trace.
+  \item \textbf{Limit 1 — Teacher calibration safeguard on non-math domains.} On multi-domain VersaPRM, direct sibling contrast added only +0.8 pts while sharpening overconfidently ($\max_t q_t{=}0.767$), causing sibling distillation to trail $K{=}1$ (0.289 vs.\ 0.339 early). A label-free calibration/sharpness gate is needed before deploying sibling distillation blindly on new domains.
+  \item \textbf{Limit 2 — Reasoning-mode ceiling on self-contained math CoT.} Even after fixing premature anchoring, budget-matched sibling reasoning (0.692 / 0.708) ties single-trace reasoning (0.717 / 0.700) on math CoT because 2{,}048 thinking tokens let \texttt{Qwen3-8B} re-derive self-contained algebra independently. Demonstrating a clear $K{>}1$ advantage \emph{with} reasoning requires interactive or tool-using agent environments where single-trace thinking cannot re-execute hidden environment states.
+  \item \textbf{Limit 3 — Frozen Layer-27 student ceiling and single backbone.} Lightweight heads on frozen Layer-27 \texttt{Qwen3-8B} embeddings cap even supervised step-label oracles around 0.46--0.49; upgrading the student to LoRA fine-tuning (and evaluating across multiple backbones and on-policy agent rollouts) is the main lever for higher absolute accuracy.
+  \item \textbf{Limit 4 — Automatic grader noise on ActPRM outcome-only baselines.} ActPRM's boxed-answer LaTeX/SymPy matcher introduces false negatives on formatting variants (~30\% of $y{=}0$ traces have no marked step error), which penalizes outcome-only representation probes (0.178) more severely than text-reading comparators. While robustness to noisy graders is practical, re-evaluating outcome-only baselines under a stricter equivalence verifier would tighten that comparison.
+\end{itemize}
+
+\begin{thebibliography}{9}\setlength{\itemsep}{1pt}\footnotesize
+\bibitem{lightman2023} H.~Lightman, V.~Kosaraju, Y.~Burda, et al. Let's Verify Step by Step. \emph{ICLR}, 2024 (arXiv:2305.20050).
+\bibitem{duan2025} K.~Duan, et al. Efficient Process Reward Model Training via Active Learning (ActPRM). arXiv:2504.10559, 2025.
+\bibitem{zeng2025} T.~Zeng, et al. VersaPRM: Multi-Domain Process Reward Model via Synthetic Reasoning Data. arXiv:2502.06737, 2025.
+\bibitem{qwen3} Qwen Team. Qwen3 Technical Report. arXiv:2505.09388, 2025.
+\end{thebibliography}
+\end{document}

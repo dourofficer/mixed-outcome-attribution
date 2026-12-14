@@ -1,0 +1,15 @@
+# VersaPRM chain-of-thought rollouts (14 MMLU-Pro domains), task-disjoint splits with several rollouts per task.
+# Frozen: used by the pilot runs of 2026-12-03. To change anything, copy to _v2.
+name: VersaPRM, 1,000 training tasks x 8 rollouts
+source: data/lrm_traces/normalized/versaprm/data.jsonl   # link to ../failure-attribution-research/data
+outcome: metadata.final_answer_correct                  # automatic; the only training signal
+step_labels: first_error_step, error_steps              # automatic; evaluation only
+filter: {min_steps: 3, max_steps: 30, max_chars: 12000}
+seed: 20261203
+splits:                                                 # tasks x rollouts, no task in two splits
+  train_mc: {tasks: 1000, k: 8}
+  train_k1_extra: {tasks: 3000, k: 1}                   # extra tasks for the 4,000 x 1 regime
+  val: {tasks: 250, k: 8}
+  test: {tasks: 250, k: 8}
+splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/versaprm_splits.jsonl
+counts: {traces: 15000, train_mc_mixed_tasks: 548, test_failed_with_label: 942, test_failed_early: 670}

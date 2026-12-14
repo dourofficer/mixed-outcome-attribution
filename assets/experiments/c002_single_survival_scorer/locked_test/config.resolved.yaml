@@ -1,0 +1,126 @@
+setup:
+  dataset:
+  - id: versaprm_rollouts_1000x8_v1
+    sha256: 3eed62f7911319c56f11dd34965abbe9fd7da8a00a4437c8d00729959fc5d50e
+    content:
+      name: VersaPRM, 1,000 training tasks x 8 rollouts
+      source: data/lrm_traces/normalized/versaprm/data.jsonl
+      outcome: metadata.final_answer_correct
+      step_labels: first_error_step, error_steps
+      filter:
+        min_steps: 3
+        max_steps: 30
+        max_chars: 12000
+      seed: 20261203
+      splits:
+        train_mc:
+          tasks: 1000
+          k: 8
+        train_k1_extra:
+          tasks: 3000
+          k: 1
+        val:
+          tasks: 250
+          k: 8
+        test:
+          tasks: 250
+          k: 8
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/versaprm_splits.jsonl
+      counts:
+        traces: 15000
+        train_mc_mixed_tasks: 548
+        test_failed_with_label: 942
+        test_failed_early: 670
+  - id: prm800k_auto_outcome_1500x8_v1
+    sha256: ebda818e0266c845b7365a066636cd91c4f05f851625cab0ff7dc7320c8f9dd7
+    content:
+      name: PRM800K, 1,500 training tasks x up to 8 solutions, automatic outcome
+      source: data/lrm_traces/normalized/prm800k/data.jsonl
+      outcome: metadata.pre_generated_answer matched to metadata.gold_answer (LaTeX
+        normalisation, then sympy)
+      step_labels: human first_error_step
+      filter:
+        min_steps: 3
+        max_steps: 40
+        max_chars: 12000
+      seed: 20261203
+      splits:
+        train_mc:
+          tasks: 1500
+          max_k: 8
+        val:
+          tasks: 300
+          max_k: 8
+        test: official test split, every trace that passes the filter
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+      counts:
+        train_traces: 8301
+        train_pass: 804
+        train_mixed_tasks: 760
+        val_traces: 1637
+        test_traces: 2595
+        test_failed_with_label: 2013
+        test_failed_early: 1957
+  model:
+    id: qwen3_8b_frozen_v1
+    sha256: ef62fa14f106174b5e81d0c007a7bcbc5868c855a627942d9aee9b37ec4194c1
+    content:
+      name: Qwen3-8B, frozen, mean-pooled step embeddings
+      path: /export/home3/thanhdo/hub/Qwen/Qwen3-8B
+      n_layers: 36
+      hidden_size: 4096
+      dtype: bf16
+      attn_implementation: flash_attention_2
+      max_seq_len: 4096
+      format: '"Problem:\n{prompt}\n\n", then "Step {k}:\n{step}\n\n" per step; no
+        special tokens'
+      pooling: mean of the hidden states over the tokens of the prompt (h_0) and of
+        each step (h_t)
+      layers:
+        '0.5': 18
+        '0.75': 27
+  metric:
+    id: first_error_step_v1
+    sha256: a42e3716c539f9b6a5fe7c8300de194a21dfefbecf15e4cb43d49d067d74808f
+    content:
+      name: first-error localisation, all and early failed traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed test trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+params:
+  embeddings:
+  - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+  - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  smoke_embeddings:
+  - assets/experiments/c001_outcome_only_pilot/step_embeddings/smoke/smoke_L27.npz
+  selection_file: assets/experiments/c002_single_survival_scorer/label_free_selection/label_free_selection.json
+  smoke_selection_file: assets/experiments/c002_single_survival_scorer/label_free_selection/smoke/label_free_selection.json
+  selection_pool: all_methods
+  selection_rule: gated_min_edge_excess
+  models:
+  - factv2_g0.2_bal
+  - c001_value_reldrop
+  - c001_terminal_survival
+  seeds:
+  - 0
+  - 1
+  - 2
+  - 3
+  - 4
+  - 5
+  - 6
+  - 7
+  - 8
+  - 9
+  epochs: 35

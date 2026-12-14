@@ -1,0 +1,339 @@
+% Divergence-Aligned Discriminative Step-Validity LoRA for Failure Attribution Without Step Labels.
+% Draft report: Problem Formulation, Method, Experimental Setup, and Appendix (no results yet).
+% Build: ./build.sh   (pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.4cm,top=1.1cm,bottom=1.3cm,footskip=0.7cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{framed}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.12}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{7pt plus 2pt minus 1pt}{2.5pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{5pt plus 2pt minus 1pt}{1.5pt}{\small\sffamily\bfseries\color{ink}}}
+\renewcommand\paragraph{\@startsection{paragraph}{4}{\z@}{3pt plus 1pt}{-0.5em}{\small\bfseries}}
+\renewcommand\refname{\normalsize\sffamily\bfseries\color{secblue} References}
+\makeatother
+
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\Lmc}{\mathbf{L1}_{\mathrm{MC}}}
+\newcommand{\phat}{\hat{p}}
+\newcommand{\Imix}{\mathcal{I}_{\mathrm{mix}}}
+\newcommand{\softplus}{\mathrm{softplus}}
+\newcommand{\Smin}{S_{\min}}
+\newenvironment{algobox}[1]{\par\vspace{4pt}\begin{minipage}{\textwidth}\small\hrule height 0.8pt\vspace{3pt}\textbf{#1}\vspace{3pt}\hrule\vspace{4pt}}
+  {\vspace{4pt}\hrule height 0.8pt\end{minipage}\par\vspace{4pt}}
+\newcommand{\AL}[3]{\makebox[1.8em][r]{\footnotesize #1:}\hspace{0.6em}\hspace{#2\dimexpr 1.4em\relax}#3\par\vspace{1.5pt}}
+\newcommand{\AIN}[2]{\textbf{#1}\hspace{0.5em}#2\par\vspace{1.5pt}}
+\newcommand{\cmt}[1]{\hfill{\footnotesize\itshape #1}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Divergence-Aligned Discriminative Step-Validity LoRA for Failure Attribution Without Step Labels}\\[2pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 10 December 2026 \quad(\emph{Working Draft: Formulation, Method, Experimental Setup, and Baseline Appendix}).}}
+
+\section{Problem Formulation}
+We study step-level failure attribution under the root-level mixed-outcome rollout supervision regime ($\Lmc$). For each of $N$ training tasks $x_i$ with a verifiable final answer $a_i^\star$, we collect $K_i$ independent root-level rollouts starting from Step~1:
+\[
+\mathcal{D}=\Bigl\{\bigl(x_i,\;\{(\tau_{i,k},\,y_{i,k})\}_{k=1}^{K_i}\bigr)\Bigr\}_{i=1}^{N},
+\qquad \tau_{i,k}=(s_1,\dots,s_{T_{i,k}}),
+\qquad y_{i,k}=\ind\bigl[\mathrm{ans}(\tau_{i,k})=a_i^\star\bigr]\in\{0,1\}.
+\]
+During training, validation, checkpoint selection, and threshold calibration, \textbf{no step-level labels}, \textbf{no teacher pseudo-labels}, \textbf{no intermediate prefix resampling/Monte Carlo rollouts}, and \textbf{no gold-answer text} $a_i^\star$ are provided to the model—only the scalar binary trajectory outcome $y_{i,k}\in\{0,1\}$. Tasks whose empirical pass rate $\phat_i=\frac{1}{K_i}\sum_{k=1}^{K_i}y_{i,k}$ lies strictly in $(0,1)$ form the \emph{mixed-outcome subset} $\Imix$, where each task admits both passing rollouts $\mathcal{P}_i=\{\tau_{i,k}:y_{i,k}=1\}$ and failing rollouts $\mathcal{F}_i=\{\tau_{i,k}:y_{i,k}=0\}$ for the exact same problem $x_i$.
+
+\textbf{Test-time inference.} At test time, the attributor receives a \emph{single} trajectory $(x,\tau)$ with $T$ steps—with zero sibling rollouts and zero outcome labels—and outputs per-step validity logits $z=(z_1,\dots,z_T)\in\mathbb{R}^T$ in a single backbone forward pass. We evaluate two test-time tasks on strictly held-out, task-disjoint benchmarks (both in-domain and zero-shot out-of-distribution):
+\begin{enumerate}\setlength{\itemsep}{1pt}
+  \item \textbf{Threshold-free earliest-error localization:} given a failed trace $(x,\tau^-)$ with ground-truth earliest error step $t^\star\in\{1,\dots,T\}$, predict $\hat{t}=\arg\max_{t\in\{1,\dots,T\}} r_t(z)$ from a locked per-step blame readout $r(z)$.
+  \item \textbf{Joint verification and localization (ProcessBench):} given a mixture of completely correct traces ($t^\star=-1$) and erroneous traces ($t^\star\in\{1,\dots,T\}$), predict $\hat{y}_{\text{pb}}=-1$ if the trajectory error score falls below a pre-calibrated threshold $\theta$, and $\hat{y}_{\text{pb}}=\arg\max_t r_t(z)$ otherwise.
+\end{enumerate}
+
+\textbf{Research questions.}
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{RQ1 (Representation adaptation vs.\ frozen references):} Does end-to-end discriminative step-validity LoRA trained strictly from root-level binary outcomes outperform frozen-backbone embedding heads (linear and MLP), frozen zero-shot direct prompting, and prior generative log-ratio LoRA while generalizing zero-shot OOD across a $2.7\times$ step-granularity shift—and how close does it come to a matched-architecture step-label supervised LoRA ceiling and reasoning-mode prompting?
+  \item \textbf{RQ2 (Role of within-task cross-rollout divergence alignment):} When step-matched under an identical 1-epoch schedule, does adding online cross-rollout sibling divergence alignment genuinely improve earliest-error localization and OOD calibration over pooled survival training and unguided within-task pairwise contrast, and which alignment sub-component drives the gain?
+  \item \textbf{RQ3 (Scaling and grader-noise robustness):} How do pooled survival and divergence-aligned LoRA scale from clean human-graded outcomes (PRM800K, $\approx 0\%$ outcome/step-label conflict) to larger, noisier automatic-grader corpora (ActPRM, $24\mathrm{k}$ traces with $\approx 30\%$ boxed-answer false negatives) and combined training?
+\end{itemize}
+
+\section{Method}
+Prior token-level generative log-ratio approaches (fine-tuning separate pass/fail language models and scoring $\sum_{j\in s_t}\log\frac{p_A(w_j)}{p_B(w_j)}$) suffer from two structural pathologies: (i)~1--2 error tokens are diluted across 50--100 syntactic tokens per step, causing length-correlated score drift, and (ii)~unbounded token-sum log-ratios collapse under OOD step-length shifts. Conversely, lightweight probes over frozen embeddings cap representation quality when the backbone cannot adapt to step-level error cues. We replace token-level likelihood ratios with a \textbf{direct discriminative step-validity LoRA scorer} trained end-to-end with three progressively richer outcome-only objectives (Algorithm~1).
+
+\subsection{Architecture: Backbone-Only Discriminative Step-Validity Head}
+Given a formatted trace $(x, s_1, \dots, s_T)$, we run the text decoder backbone of \texttt{Qwen3.5-9B} with its 248k-vocabulary language modeling head (\texttt{lm\_head}) \textbf{completely removed}. Let $h_0\in\mathbb{R}^H$ denote the final-layer hidden state at the last token of the problem prompt, and let $h_{t,\text{end}}\in\mathbb{R}^H$ ($H{=}4{,}096$) denote the final-layer hidden state at the last token of step $s_t$ for each $t\in\{1,\dots,T\}$. A lightweight float32 \texttt{StepValueHead} maps each step representation independently to a scalar validity logit:
+\[
+z_t = w^\top\,\mathrm{LayerNorm}(h_{t,\text{end}}) + b \in \mathbb{R},
+\qquad p_t = \sigma(z_t)\in(0,1),
+\qquad e_t = 1 - p_t = \sigma(-z_t),
+\]
+where $p_t$ represents the conditional probability that step $s_t$ is valid given the preceding prefix $(x,s_1,\dots,s_{t-1})$ and $e_t$ is the per-step error hazard.
+
+\textbf{Positive bias initialization.} We initialize $w\sim\mathcal{N}(0, 0.01^2 I)$ and $b = +2.2$, so every step begins with $p_t^{(0)}\approx\sigma(2.2)\approx 0.90$ ($e_t^{(0)}\approx 0.10$). Without positive initialization ($b=0\Rightarrow p_t^{(0)}=0.5$), the survival product $\prod_{t=1}^T p_t = 2^{-T}$ immediately underflows on 15--40 step reasoning chains and produces vanishing gradients on passing traces. Because all backbone layers are causal, $h_{t,\text{end}}$ summarizes $(x,s_1,\dots,s_t)$ without future leakage from steps $u>t$.
+
+\subsection{Component 1: Class-Balanced Noisy-OR Survival Loss (\texttt{pooled\_survival})}
+Under a discrete-time noisy-OR survival model, a trajectory succeeds if and only if every step succeeds:
+\[
+\hat{P}(Y=1\mid x,\tau)=\prod_{t=1}^{T} p_t = \exp\!\Bigl(-\sum_{t=1}^{T}\softplus(-z_t)\Bigr) = \exp(-A(\tau)),
+\qquad A(\tau)=\sum_{t=1}^{T}\softplus(-z_t)\ge 0.
+\]
+The exact negative log-likelihood for binary outcome $y\in\{0,1\}$ is computed without numerical cancellation via $\mathrm{log1mexp}(A)=\log(1-e^{-A})$:
+\[
+\ell_{\text{surv}}(\tau, y) = y\,A(\tau) - (1-y)\,\mathrm{log1mexp}\bigl(\max(A(\tau),10^{-7})\bigr).
+\]
+Because math rollout corpora are heavily class-imbalanced (e.g.\ 9.7\% pass / 90.3\% fail on PRM800K), we apply inverse-frequency class weights $w_+ = \frac{1}{2\bar{y}}$ and $w_- = \frac{1}{2(1-\bar{y})}$ computed strictly on training outcomes:
+\[
+\mathcal{L}_{\text{surv}}(\theta) = \mathbb{E}_{(\tau,y)\sim\mathcal{D}}\Bigl[\bigl(y\,w_+ + (1-y)\,w_-\bigr)\,\ell_{\text{surv}}(\tau,y)\Bigr].
+\]
+For validation diagnostics, we log both balanced survival NLL and \emph{population-calibrated} terminal NLL obtained by undoing the importance-weighting log-odds shift $\log(w_+/w_-)$ on the trajectory pass logit $\log\hat{P}(Y{=}1\mid\tau)-\log(1-\hat{P}(Y{=}1\mid\tau))$.
+
+\textbf{Locked primary test-time readout (first-error posterior).} Under the noisy-OR model, the exact probability that step $t$ is the \emph{earliest} error is the discrete-time hazard survival posterior:
+\[
+\log q_t(z) = \log(1-p_t) + \sum_{u=1}^{t-1}\log p_u = -\softplus(z_t) - \sum_{u=1}^{t-1}\softplus(-z_u).
+\]
+Crucially, once an error occurs at $t^\star$, later steps $u>t^\star$ often also look invalid (small $z_u$), so raw negative validity $-z_t$ frequently fires on propagated downstream steps. The cumulative prefix survival term $\sum_{u<t}\log p_u$ mathematically penalizes steps after an already-dropped step and concentrates $\arg\max_t \log q_t(z)$ on the \emph{first} drop in validity. We lock $r_t(z)=\log q_t(z)$ a priori as the primary localization readout and log $-z_t$ strictly as a diagnostic.
+
+\subsection{Component 2: Within-Task PURE Soft-Min Pairwise Contrast (\texttt{within\_task\_hybrid})}
+Pooled survival treats every rollout independently and ignores the task-level pairing inside $\Imix$. To contrast a passing trace $\tau^+\in\mathcal{P}_i$ against a same-task failing trace $\tau^-\in\mathcal{F}_i$ without introducing length bias (failed traces average $0.5$--$3.0$ more steps than passing traces across all datasets), we adopt the length-invariant PURE smooth minimum \cite{pure2025} over valid steps ($T_{\text{eff}}$):
+\[
+\Smin(z;\kappa) = -\frac{1}{\kappa}\Bigl(\mathrm{logsumexp}_{t=1}^{T_{\text{eff}}}(-\kappa z_t) - \log T_{\text{eff}}\Bigr), \qquad \kappa > 0.
+\]
+When all steps share equal validity $z_t\equiv c$, $\Smin(z;\kappa)=c$ identically for every $T_{\text{eff}}\ge 1$, eliminating trivial length shortcuts. Given a within-task pair $(\tau^+,\tau^-)$ on $x_i\in\Imix$, the pairwise margin loss pushes the bottleneck validity of $\tau^+$ above that of $\tau^-$:
+\[
+\ell_{\text{pair}}(\tau^+,\tau^-) = \softplus\!\Bigl(-\beta\bigl(\Smin(z^+;\kappa)-\Smin(z^-;\kappa)\bigr)\Bigr).
+\]
+The hybrid objective combines pooled survival over all traces with pairwise contrast over $\Imix$ pairs: $\mathcal{L}_{\text{hybrid}} = \mathcal{L}_{\text{surv}} + \lambda_{\text{pair}}\,\mathbb{E}_{(\tau^+,\tau^-)\sim\Imix}[\ell_{\text{pair}}]$.
+
+\textbf{Exact 2-phase single-trace pair backpropagation.} Running $(\tau^+,\tau^-)$ simultaneously through a 9B backbone doubles peak activation memory. Instead, we exploit the chain rule through the scalar step logits $z^+\in\mathbb{R}^{T^+}$, $z^-\in\mathbb{R}^{T^-}$: (1)~run two \texttt{no\_grad} passes to obtain detached logits $(z^+, z^-)$ and sibling hidden states, (2)~differentiate $\ell_{\text{pair}}$ with respect to $(z^+, z^-)$ to obtain exact scalar sensitivities $(g^+, g^-)=(\partial\ell_{\text{pair}}/\partial z^+,\;\partial\ell_{\text{pair}}/\partial z^-)$, and (3)~re-run $\tau^+$ and $\tau^-$ sequentially with autograd enabled, calling \texttt{backward} on $\langle g^+, z^+\rangle$ and $\langle g^-, z^-\rangle$ separately. This cuts peak VRAM in half while remaining mathematically identical to joint backpropagation (verified to $<10^{-5}$ in unit tests).
+
+\subsection{Component 3: Online Cross-Rollout Sibling Divergence Alignment (\texttt{divergence\_aligned})}
+Unguided within-task soft-min can still suffer from \emph{late-step shortcutting}: the easiest step separating $\tau^+$ from $\tau^-$ on the same problem is often a late step where the wrong numerical answer is fully exposed, rather than the earlier reasoning step where the derivation first went astray. Furthermore, independent root-level rollouts on the same problem may either share a valid reasoning prefix before diverging, or follow two completely distinct valid solution strategies from Step~1.
+
+To handle both regimes softly without hard alignment assumptions, we compute \emph{online, stop-gradient, prompt-subtracted} step embeddings during Phase~1 of each pair step:
+\[
+e_t^+ = \frac{h_{t,\text{end}}^+ - h_0^+}{\|h_{t,\text{end}}^+ - h_0^+\|_2},
+\qquad
+e_t^- = \frac{h_{t,\text{end}}^- - h_0^-}{\|h_{t,\text{end}}^- - h_0^-\|_2}.
+\]
+Subtracting the prompt-end state $h_0$ removes problem-specific background similarity shared by all steps on task $x_i$. For each step $t$ of the failed trace $\tau^-$, we compute its windowed maximum cosine match against neighboring steps of the passing sibling $\tau^+$ and map it through a smooth ramp to a match confidence $m_t^-\in[0,1]$:
+\[
+s_t^- = \max_{u\in[\max(1,t-\Delta),\;\min(T^+,t+\Delta)]} \langle e_t^-,\, e_u^+\rangle,
+\qquad
+m_t^- = \mathrm{clip}\!\left(\frac{s_t^- - \tau_{\text{lo}}}{\tau_{\text{hi}} - \tau_{\text{lo}}},\; 0,\; 1\right).
+\]
+High $m_t^-\approx 1$ indicates that step $t$ of the failed trace closely matches the passing sibling's reasoning state; $m_t^-=0$ indicates either a diverged step or an alternative derivation path. We inject $m_t^-$ (detached, zero gradient through embeddings) into the pairwise loss in two complementary ways:
+\begin{enumerate}\setlength{\itemsep}{1pt}
+  \item \textbf{Divergence-steered soft-min:} inside $\Smin(z^-)$, we shift matched steps upward by $+\gamma_{\text{div}}\,m_t^-$:
+  \[
+  \Smin^{\text{div}}(z^-, m^-;\kappa) = -\frac{1}{\kappa}\Bigl(\mathrm{logsumexp}_{t=1}^{T_{\text{eff}}^-} \bigl(-\kappa(z_t^- + \gamma_{\text{div}} m_t^-)\bigr) - \log T_{\text{eff}}^-\Bigr).
+  \]
+  Because soft-min assigns exponentially larger negative gradients to the smallest entries, adding $+\gamma_{\text{div}} m_t^-$ shields high-match prefix steps from spurious negative blame and concentrates pairwise margin gradients onto \emph{diverged} steps where $m_t^-\approx 0$.
+  \item \textbf{Matched-prefix validity anchor:} we gently anchor high-match steps of $\tau^-$ toward positive validity:
+  \[
+  \mathcal{L}_{\text{match}}(z^-, m^-) = \frac{\sum_{t=1}^{T^-} m_t^-\,\softplus(-z_t^-)}{\sum_{t=1}^{T^-} m_t^- + \epsilon},
+  \]
+  with weight $\lambda_{\text{anchor}}>0$. Critically, when $\tau^+$ and $\tau^-$ take completely different solution paths ($m_t^-=0$ everywhere), both terms reduce smoothly to zero and the objective falls back cleanly to standard $\ell_{\text{pair}}$ without corrupting alternative valid paths.
+\end{enumerate}
+
+\begin{algobox}{Algorithm 1\quad Divergence-Aligned Discriminative Step-Validity LoRA}
+\AIN{Input:}{outcome-labeled corpus $\mathcal{D}$ with mixed-task pairs $\Imix$; backbone \texttt{Qwen3.5-9B} (no \texttt{lm\_head}) with LoRA $\theta_{\text{lora}}$ and \texttt{StepValueHead} $\theta_{\text{head}}$ ($b_0=+2.2$); hyperparameters $(\lambda_{\text{pair}},\kappa,\beta,\tau_{\text{lo}},\tau_{\text{hi}},\Delta,\gamma_{\text{div}},\lambda_{\text{anchor}})$}
+\AL{1}{0}{Compute training class-balance weights $w_+=1/(2\bar{y})$, $w_-=1/(2(1-\bar{y}))$ from binary outcomes $y_{i,k}$}
+\AL{2}{0}{\textbf{for} each optimizer step \textbf{do}}
+\AL{3}{1}{\textbf{for} each trace $(\tau, y)$ in trace mini-batch (size $B_{\text{tr}}=32$) \textbf{do}}
+\AL{4}{2}{Extract $(h_0, h_{1:T,\text{end}})$ via backbone forward pass; compute $z=\texttt{StepValueHead}(h_{1:T,\text{end}})$}
+\AL{5}{2}{Accumulate gradients of $\frac{1}{B_{\text{tr}}}(y w_+ + (1-y) w_-)\,\ell_{\text{surv}}(z, y)$}
+\AL{6}{1}{\textbf{end for}}
+\AL{7}{1}{\textbf{for} each mixed-task pair $(\tau^+, \tau^-)$ in pair mini-batch (size $B_{\text{pr}}=16$) \textbf{do}\cmt{Arms 2--3 only}}
+\AL{8}{2}{\emph{Phase 1 (\texttt{no\_grad}):} extract $(h_0^+, h^+_{1:T^+}, z^+)$ and $(h_0^-, h^-_{1:T^-}, z^-)$; compute stop-grad match weights $m^-$}
+\AL{9}{2}{Compute exact logit gradients $(g^+, g^-)=\nabla_{(z^+,z^-)}\bigl[\frac{\lambda_{\text{pair}}}{B_{\text{pr}}}(\ell_{\text{pair}}^{\text{div}}(z^+, z^-, m^-) + \lambda_{\text{anchor}}\mathcal{L}_{\text{match}}(z^-, m^-))\bigr]$}
+\AL{10}{2}{\emph{Phase 2 (sequential backprop):} forward $\tau^+$ and call $\langle g^+, z^+\rangle.\texttt{backward}()$; forward $\tau^-$ and call $\langle g^-, z^-\rangle.\texttt{backward}()$}
+\AL{11}{1}{\textbf{end for}}
+\AL{12}{1}{Synchronize gradients across GPUs (packed-CPU \texttt{gloo} all-reduce), clip norm at 1.0, and step AdamW}
+\AL{13}{0}{\textbf{end for}}
+\AL{14}{0}{\textbf{return} $(\theta_{\text{lora}}, \theta_{\text{head}})$\cmt{test time: single backbone pass on $(x,\tau)$, score steps by $\log q_t(z)$}}
+\end{algobox}
+
+\subsection{Trajectory Verification and Class-Skew-Invariant Threshold Calibration}
+For benchmarks containing both completely correct and erroneous trajectories (ProcessBench), our survival model natively defines a trajectory-level error score:
+\[
+E_{\text{surv}}(\tau) = -\log\hat{P}(Y{=}1\mid\tau) = \sum_{t=1}^{T}\softplus(-z_t) \ge 0
+\qquad\bigl(\text{diagnostic alternative: } E_{\max}(\tau) = \max_{t\in\{1,\dots,T\}}(-z_t)\bigr).
+\]
+A trace is predicted all-correct ($\hat{y}_{\text{pb}}=-1$) if $E(\tau)<\theta$, and predicted erroneous at step $\hat{t}=\arg\max_t \log q_t(z)$ if $E(\tau)\ge\theta$. The threshold $\theta$ is calibrated strictly on external binary validation outcomes (never on ProcessBench, zero step labels).
+
+\textbf{Class-prior skew pitfall.} Because \texttt{prm800k\_val} is 88.9\% failures (182 pass vs.\ 1{,}455 fail), maximizing \emph{raw binary F1} on \texttt{prm800k\_val} selects an overly permissive threshold that predicts ``erroneous'' on nearly every trace—collapsing correct-trace accuracy ($\mathrm{acc}_{\text{cor}}$) when transferred to balanced benchmarks such as ProcessBench (even for frozen prompting). We therefore adopt \textbf{balanced-accuracy (Youden-$J$) calibration} on external validation outcomes, $\theta^\star = \arg\max_{\theta}\bigl(\mathrm{TPR}(\theta) + \mathrm{TNR}(\theta) - 1\bigr)$, which is invariant to validation class skew while remaining strictly label-free and zero-shot with respect to ProcessBench. For complete transparency, we report both Youden-$J$ and raw-F1 external calibration alongside native zero-threshold prompting.
+
+\section{Experimental Setup}
+\subsection{Datasets}
+We evaluate across three math chain-of-thought benchmarks with strictly task-disjoint training, validation, and test splits (Table~\ref{tab:splits}). All training and validation outcomes $y_{i,k}$ come solely from automatic final-answer equivalence matching (LaTeX normalization + SymPy); step-level labels are never read during outcome-only training, validation, or threshold calibration, except in the explicit step-level supervised reference ceiling.
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{PRM800K} \cite{lightman2023}: GPT-4 solutions to competition MATH problems (filtered to 3--40 steps, $\le$12{,}000 characters), with human step-level ratings ($t^\star$ is the first step rated $-1$). The outcome-only training split (\texttt{train\_mc}) contains 1{,}500 tasks (up to $K{=}8$ rollouts; 8{,}301 traces; 9.7\% pass rate; 760 mixed tasks forming 2{,}851 within-task pairs). Validation (\texttt{val}) uses 300 disjoint tasks (1{,}637 traces; 11.1\% pass rate). Evaluation uses the official test split (457 tasks; 2{,}595 traces; 2{,}013 labeled failures, 97.2\% early, split into 963 mixed-task and 1{,}050 hard $\phat{=}0$ failures). Outcome/step-label agreement on PRM800K is clean ($\approx 0\%$ false-negative grader noise on test).
+  \item \textbf{ActPRM} \cite{duan2025}: math CoT rollouts with automatic boxed-answer final outcomes and automatic first-error step labels (filtered to 3--30 steps, $\le$12{,}000 characters, exact $K{=}2$ rollouts/task). Task-disjoint splits contain 12{,}000 train tasks (24{,}000 traces; 37.6\% pass rate; 1{,}647 mixed pairs), 3{,}000 validation tasks (6{,}000 traces; 36.6\% pass rate), and 2{,}000 test tasks (4{,}000 traces; 1{,}722 labeled failures, 92.7\% early; 224 mixed-task and 1{,}498 hard $\phat{=}0$). Crucially, boxed-answer LaTeX/SymPy grading introduces substantial \emph{outcome noise}: roughly 30.8\% of $y{=}0$ training traces have no marked step error (formatting false negatives), making ActPRM a direct stress test for outcome-noise robustness.
+  \item \textbf{Combined (PRM800K + ActPRM):} union of both training splits (13{,}500 tasks; 32{,}301 traces; 9{,}823 pass / 22{,}478 fail; 2{,}407 mixed tasks = 4{,}498 pairs), testing cross-corpus scaling under heterogeneous step granularity and grader noise.
+  \item \textbf{ProcessBench} \cite{processbench2025}: strictly zero-shot OOD evaluation benchmark (never used in training or threshold calibration) containing 3{,}400 math solutions across four difficulty tiers—\texttt{gsm8k} (400: 207 err / 193 cor), \texttt{math} (1{,}000: 594 / 406), \texttt{olympiadbench} (1{,}000: 661 / 339), and \texttt{omnimath} (1{,}000: 759 / 241)—totaling 2{,}221 erroneous and 1{,}179 all-correct traces with human earliest-error labels.
+\end{itemize}
+
+\begin{table}[H]
+\centering\scriptsize\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}llrrrrrrrr@{}}
+\toprule
+Dataset & Split & Tasks ($K$) & Traces & Pass (\%) & Fail & Mixed tasks & Pairs & Labeled fails (early) & Test mix / $\phat{=}0$ \\
+\midrule
+PRM800K & \texttt{train\_mc} & 1{,}500 ($\le 8$) & 8{,}301 & 804 (9.7\%) & 7{,}497 & 760 & 2{,}851 & -- & -- \\
+PRM800K & \texttt{val} & 300 ($\le 8$) & 1{,}637 & 182 (11.1\%) & 1{,}455 & 161 & 619 & -- & -- \\
+PRM800K & \texttt{test} & 457 ($\le 8$) & 2{,}595 & 582 (22.4\%) & 2{,}013 & 257 & -- & 2{,}013 (1{,}957; 97.2\%) & 963 / 1{,}050 \\
+\midrule
+ActPRM & \texttt{train\_mc} & 12{,}000 ($2$) & 24{,}000 & 9{,}019 (37.6\%) & 14{,}981 & 1{,}647 & 1{,}647 & -- & -- \\
+ActPRM & \texttt{val} & 3{,}000 ($2$) & 6{,}000 & 2{,}195 (36.6\%) & 3{,}805 & 403 & 403 & -- & -- \\
+ActPRM & \texttt{test} & 2{,}000 ($2$) & 4{,}000 & 1{,}516 (37.9\%) & 2{,}484 & 262 & -- & 1{,}722 (1{,}596; 92.7\%) & 224 / 1{,}498 \\
+\midrule
+Combined & \texttt{train\_mc} & 13{,}500 & 32{,}301 & 9{,}823 (30.4\%) & 22{,}478 & 2{,}407 & 4{,}498 & -- & -- \\
+ProcessBench & \texttt{test} (OOD) & 3{,}400 ($1$) & 3{,}400 & 1{,}179 (34.7\%) & 2{,}221 & -- & -- & 2{,}221 (human) & -- \\
+\bottomrule
+\end{tabular}
+\caption{Exact data composition across all task-disjoint training, validation, and test splits. On PRM800K \texttt{train\_mc}, 7{,}135 traces have a human first-error step and 1{,}166 have none (used solely by the step-labeled supervised ceiling).}
+\label{tab:splits}
+\end{table}
+
+\textbf{Trace-length and step-length distributions (granularity shift).} Table~\ref{tab:lengths} summarizes the exact step-count and \texttt{Qwen3.5-9B} token-length distributions. Two structural properties are critical for interpreting transfer results: (1)~PRM800K consists of \emph{many short steps} (median 11--12 steps/trace, median 28 tokens/step), whereas ProcessBench and ActPRM have \emph{fewer, $\approx 2.7\times$ longer steps} (median 7--8 steps/trace, median 57--73 and mean 86--87 tokens/step); and (2)~across every benchmark, failed traces have more steps than passing traces ($+0.5$ to $+3.0$ steps on average), explaining why length-invariant pairwise aggregation ($\Smin$) and explicit \texttt{step\_tok\_lens} controls are essential. At \texttt{max\_seq\_len=4096}, \textbf{zero steps are truncated} across all 11{,}632 evaluation traces.
+
+\begin{table}[H]
+\centering\scriptsize\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+Split & Steps & \multicolumn{4}{c}{Steps/trace (P25/Med/Mean/P90/Max)} & Pass vs.\ Fail & \multicolumn{3}{c}{Toks/step (Med/Mean/P90)} & Sol.\ toks (Med/Max) \\
+\midrule
+PRM800K \texttt{train\_mc} & 106{,}949 & 8/12 & 12.9 & 21 & 40 & 10.4 vs.\ 13.1 & \multicolumn{3}{c}{\emph{(same pool; med 87 chars)}} & -- \\
+PRM800K \texttt{val} & 20{,}546 & 8/11 & 12.6 & 21 & 38 & 9.9 vs.\ 12.9 & 28 & 32.5 & 54 & 359 / 1{,}200 \\
+PRM800K \texttt{test} & 33{,}013 & 8/11 & 12.7 & 21 & 40 & 10.6 vs.\ 13.3 & 28 & 32.3 & 55 & 350 / 1{,}088 \\
+ProcessBench \texttt{test} & 25{,}697 & 5/7 & 7.6 & 12 & 47 & 6.9 vs.\ 7.9 & 73 & 86.9 & 162 & 596 / 2{,}043 \\
+ActPRM \texttt{test} & 36{,}137 & 6/8 & 9.0 & 15 & 30 & 8.7 vs.\ 9.2 & 57 & 86.0 & 166 & 654 / 4{,}057 \\
+\bottomrule
+\end{tabular}
+\caption{Trace-length (steps/trace) and \texttt{Qwen3.5-9B} step-length (tokens/step) distributions. ProcessBench subset medians (steps / toks-per-step): \texttt{gsm8k} 5 / 52, \texttt{math} 6 / 68, \texttt{olympiadbench} 8 / 77, \texttt{omnimath} 7 / 82.}
+\label{tab:lengths}
+\end{table}
+
+\subsection{Metrics}
+All methods are evaluated under the same locked metric suite (\texttt{first\_error\_step\_v1}):
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{Threshold-free earliest-error localization} (on PRM800K test, ProcessBench erroneous traces, and ActPRM test): \textbf{Step@1} (all labeled failures and \emph{early} failures $t^\star<T$ to guard against last-step collapse), \textbf{Step@1$\pm$1} ($|\hat{t}-t^\star|\le 1$), \textbf{MRR} (mean reciprocal rank of $t^\star$), \textbf{AUROC-1st} (per-trace ranking AUROC of $t^\star$ against the remaining $T-1$ steps), and \textbf{mean signed offset} $\mathbb{E}[\hat{t}-t^\star]$ (positive indicates late bias). On PRM800K and ActPRM, we additionally stratify by test-task pass rate into \emph{mixed tasks} ($\phat_i>0$) and \emph{hard always-fail tasks} ($\phat_i=0$).
+  \item \textbf{Official ProcessBench Macro F1:} per subset $s\in\{\text{gsm8k},\text{math},\text{olympiadbench},\text{omnimath}\}$, $\mathrm{acc}_{\text{err}}$ is the exact-step localization accuracy on erroneous traces ($\hat{y}_{\text{pb}}=t^\star$), $\mathrm{acc}_{\text{cor}}$ is the rejection accuracy on correct traces ($\hat{y}_{\text{pb}}=-1$), $\mathrm{F1}_s = \frac{2\,\mathrm{acc}_{\text{err}}\,\mathrm{acc}_{\text{cor}}}{\mathrm{acc}_{\text{err}}+\mathrm{acc}_{\text{cor}}}$, and Macro F1 is the unweighted average across the 4 subsets. Thresholds are calibrated strictly on external validation binary outcomes (primary: Youden-$J$; also reporting raw-F1 calibration and native zero-threshold prompting).
+  \item \textbf{Label-free outcome and calibration diagnostics:} validation terminal outcome AUROC and population NLL, plus per-split mean validity logits $(\bar{z}_{\text{pass}}, \bar{z}_{\text{pre}}, \bar{z}_{\text{err}}, \bar{z}_{\text{post}})$ to verify absence of OOD logit collapse.
+\end{itemize}
+
+\subsection{Pipeline}
+The pipeline separates outcome-only training (which may leverage same-task sibling pairs inside $\Imix$) from single-trace test-time inference (which uses zero siblings and no \texttt{lm\_head}):
+\[
+\begin{aligned}
+\text{Train:}\quad &(\tau, y)\in\mathcal{D}\ \xrightarrow{\text{LoRA + head}}\ \mathcal{L}_{\text{surv}}; \qquad (\tau^+,\tau^-)\in\Imix\ \xrightarrow{\text{2-phase + }m^-}\ \mathcal{L}_{\text{pair}}^{\text{div}}+\lambda_{\text{anchor}}\mathcal{L}_{\text{match}}, \\
+\text{Test:}\quad &(x, \tau)\ \xrightarrow{\text{LoRA backbone (no \texttt{lm\_head})}}\ h_{1:T,\text{end}}\ \xrightarrow{\texttt{StepValueHead}}\ z_{1:T}\ \xrightarrow{\log q_t(z),\, E_{\text{surv}}}\ (\hat{t},\,\hat{y}_{\text{pb}}).
+\end{aligned}
+\]
+We execute experiments in three structured stages:
+\begin{enumerate}\setlength{\itemsep}{1pt}
+  \item \textbf{Gate 1 (clean PRM800K pilot):} evaluate frozen zero-shot direct prompting (\texttt{prompt\_baseline}) and all three outcome-only LoRA objectives (\texttt{pooled\_survival}, \texttt{within\_task\_hybrid}, \texttt{divergence\_aligned}) trained on clean PRM800K outcomes and evaluated in-domain and zero-shot OOD.
+  \item \textbf{Gate 1b (rigorous ablations and matched ceilings):} (i)~resolve any checkpoint-step confound between arms via \emph{step-matched} 1-epoch comparisons at identical optimizer steps (0.5 epoch and 1.0 epoch, seed \texttt{20261209}) plus component ablations separating \texttt{div\_steer\_only} ($\gamma_{\text{div}}>0, \lambda_{\text{anchor}}=0$) from \texttt{match\_anchor\_only} ($\gamma_{\text{div}}=0, \lambda_{\text{anchor}}>0$); (ii)~isolate backbone LoRA adaptation from frozen \texttt{Qwen3.5-9B} representation quality via frozen-backbone linear and 2-layer MLP heads; (iii)~measure the exact matched-architecture \textbf{step-level supervised LoRA reference ceiling}; and (iv)~evaluate a frozen \textbf{reasoning-mode prompting baseline} (\texttt{enable\_thinking=True}).
+  \item \textbf{Gate 2 (ActPRM and combined scale-up):} train \texttt{pooled\_survival} and \texttt{divergence\_aligned} on ActPRM (24k traces, $\approx 30\%$ outcome noise) and on combined PRM800K + ActPRM (32.3k traces) to measure scaling, noise robustness, and OOD ProcessBench gains.
+\end{enumerate}
+
+\subsection{Compared methods}
+Table~\ref{tab:methods} summarizes every method, its supervision regime, and trainable parameter count. Full architectural and prompting specifications for all baselines are provided in Appendix~\ref{app:baselines}.
+
+\begin{table}[H]
+\centering\scriptsize\setlength{\tabcolsep}{3.6pt}
+\begin{tabular}{@{}lllp{0.47\textwidth}@{}}
+\toprule
+Group & Method & Supervision & Description (trainable params on \texttt{Qwen3.5-9B}) \\
+\midrule
+Control & \texttt{step\_tok\_lens} & None & Zero-model length heuristic scoring each step by its token count \\
+\midrule
+Frozen & \texttt{frozen\_linear\_surv} & Binary outcomes & Frozen \texttt{Qwen3.5-9B} step states + \texttt{StepValueHead} (12.3k params, no LoRA) \\
+heads & \texttt{frozen\_mlp\_surv} & Binary outcomes & Frozen \texttt{Qwen3.5-9B} $[h_t, h_t{-}h_{t-1}]$ + 2-layer \texttt{StepLocalHazard} MLP (2.16M params) \\
+\midrule
+Frozen & \texttt{prompt\_direct} & Zero-shot & Frozen \texttt{Qwen3.5-9B} direct judge (\texttt{enable\_thinking=False}); neutral \& error-known \\
+prompt & \texttt{prompt\_reasoning} & Zero-shot & Frozen \texttt{Qwen3.5-9B} CoT critic (\texttt{enable\_thinking=True}, bounded thinking budget) \\
+\midrule
+Outcome- & \texttt{pooled\_survival} & Binary outcomes & End-to-end LoRA + \texttt{StepValueHead} (43.29M params), class-balanced noisy-OR BCE \\
+only LoRA & \texttt{within\_task\_hybrid} & Binary outcomes & \texttt{pooled\_survival} + unguided PURE soft-min pairwise margin on $\Imix$ (43.29M) \\
+(ours) & \texttt{match\_anchor\_only} & Binary outcomes & Ablation: \texttt{within\_task\_hybrid} + matched-prefix anchor only ($\gamma_{\text{div}}{=}0$) \\
+ & \texttt{div\_steer\_only} & Binary outcomes & Ablation: \texttt{within\_task\_hybrid} + divergence-steered soft-min only ($\lambda_{\text{anchor}}{=}0$) \\
+ & \texttt{divergence\_aligned} & Binary outcomes & Full method: \texttt{within\_task\_hybrid} + divergence steering + matched-prefix anchor (43.29M) \\
+\midrule
+Ceiling & \texttt{step\_supervised\_lora} & Step labels & Exact same LoRA + \texttt{StepValueHead} (43.29M) trained with prefix-valid per-step BCE \\
+\midrule
+Prior refs & C001--C004 refs & Outcomes / Distill & C004 generative log-ratio LoRA (\texttt{Qwen3.5-9B}); C001--C003 frozen \texttt{Qwen3-8B} probes/distill \\
+\bottomrule
+\end{tabular}
+\caption{Overview of all compared methods across controls, frozen baselines, outcome-only LoRA arms/ablations, and matched-architecture supervised ceiling. Detailed baseline specifications appear in Appendix~\ref{app:baselines}.}
+\label{tab:methods}
+\end{table}
+
+\subsection{Implementation details}\label{sec:impl}
+\textbf{Backbone and exact parameter counts.} All C005 methods share the text decoder of \texttt{Qwen/Qwen3.5-9B} loaded in \texttt{bfloat16} via \texttt{AutoModelForCausalLM} (32 layers: 24 \texttt{GatedDeltaNet} linear-attention blocks + 8 grouped-query full-attention blocks in a 3:1 ratio, $H{=}4{,}096$, SwiGLU intermediate size $12{,}288$, vocabulary size $248{,}320$, \texttt{max\_seq\_len=4096}). Deleting the untied \texttt{lm\_head} ($\approx 1.02\text{B}$ parameters) leaves $\approx 7.5\text{B}$ frozen backbone parameters (the multimodal vision encoder is not loaded). LoRA adapters ($r{=}16$, $\alpha{=}32$, dropout $0.05$) are injected into all 248 linear projections across all 32 blocks (\texttt{q/k/v/o\_proj}, \texttt{in\_proj\_qkv/z/a/b}, \texttt{out\_proj}, \texttt{gate/up/down\_proj}), adding \textbf{43{,}280{,}000} trainable LoRA parameters. Combined with the float32 \texttt{StepValueHead} (\texttt{LayerNorm}: $8{,}192$; \texttt{Linear}: $4{,}097$ = \textbf{12{,}289} parameters), each trained LoRA model updates exactly \textbf{43.29M} parameters ($\approx 0.58\%$ of the text backbone).
+
+\textbf{Formatting and span extraction.} Every trained arm uses identical trace formatting: a header ``\texttt{Problem:\textbackslash n\{prompt\}\textbackslash n\textbackslash n}'' followed per step by ``\texttt{Step k:\textbackslash n\{step\}\textbackslash n\textbackslash n}'', with no chat wrappers or special EOS tokens. Fast tokenizer character-offset mapping identifies the exact final token index of the prompt ($h_0$) and of every step span ($h_{t,\text{end}}$); any step falling outside \texttt{max\_seq\_len=4096} is masked from losses (zero steps are truncated on any evaluation split).
+
+\textbf{Optimization, hyperparameters, and distributed execution.} All LoRA models are trained with AdamW (weight decay $0.01$, gradient-norm clip $1.0$, differential learning rates $\mathrm{lr}_{\text{lora}}=5\times 10^{-5}$ and $\mathrm{lr}_{\text{head}}=5\times 10^{-4}$, cosine decay to $10\%$ minimum with $8\%$ linear warmup, gradient checkpointing with \texttt{use\_reentrant=False}). Effective batch sizes are $B_{\text{tr}}=32$ traces and $B_{\text{pr}}=16$ pairs per optimizer step. Default pairwise and alignment hyperparameters are locked before Gate~1: $\lambda_{\text{pair}}=0.5$, $\kappa=1.0$, $\beta=1.0$, $\Delta=1$, $\tau_{\text{lo}}=0.75$, $\tau_{\text{hi}}=0.90$, $\gamma_{\text{div}}=1.5$, $\lambda_{\text{anchor}}=0.25$. On Gate~1 (2 epochs = 518 steps), validation balanced survival NLL is evaluated every 43 optimizer steps; on Gate~1b (1 epoch = 259 steps, seed \texttt{20261209}), we additionally save and evaluate matched intermediate checkpoints (step~129 and step~258) to isolate algorithmic gains from stopping time. Multi-GPU training runs synchronously across 4$\times$ NVIDIA A100-80GB GPUs via packed-CPU \texttt{gloo} gradient all-reduce over loopback.
+
+\appendix
+\section{Baseline Details}\label{app:baselines}
+
+\subsection{Frozen-Backbone Classifier Heads (\texttt{frozen\_linear\_surv}, \texttt{frozen\_mlp\_surv})}
+To separate the contribution of end-to-end LoRA backbone adaptation from the intrinsic quality of frozen \texttt{Qwen3.5-9B} step representations, we extract once (in \texttt{bf16}, unbatched, identical trace formatting and end-of-step indexing as Section~\ref{sec:impl}) the frozen prompt state $h_0$ and step states $h_{1:T,\text{end}}$ from \texttt{Qwen3.5-9B} across PRM800K train/val/test, ProcessBench, and ActPRM. We then train two lightweight heads strictly on PRM800K binary outcomes using the exact same class-balanced noisy-OR survival loss $\mathcal{L}_{\text{surv}}$, label-free validation checkpointing, and locked $\log q_t$ readout:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{\texttt{frozen\_linear\_surv}} (12{,}289 parameters): the exact \texttt{StepValueHead} (\texttt{LayerNorm(4096) -> Linear(4096, 1)}, $b_0=+2.2$) trained on frozen $h_{t,\text{end}}$ (i.e.\ \texttt{pooled\_survival} with LoRA frozen).
+  \item \textbf{\texttt{frozen\_mlp\_surv}} (2{,}164{,}481 parameters): a 2-layer per-step MLP (\texttt{StepLocalHazard}: $[h_t,\, h_t - h_{t-1}]\in\mathbb{R}^{8192}\to 256\to 256\to 1$ with LayerNorm, GELU, dropout $0.2$, initial bias $+2.2$), matching our prior frozen-embedding probe architecture without cross-step attention (preventing bidirectional sink shortcuts to Step~$T$).
+\end{itemize}
+Both heads are trained with AdamW across 5 seeds with early stopping on \texttt{prm800k\_val} balanced survival NLL.
+
+\subsection{Zero-Shot Direct Prompting Judge (\texttt{prompt\_direct}, \texttt{enable\_thinking=False})}
+The direct prompting baseline evaluates frozen \texttt{Qwen/Qwen3.5-9B} (\texttt{bf16}, \texttt{max\_seq\_len=4096}, \texttt{enable\_thinking=False}) via exact log-probabilities over candidate step strings in two prompt modes:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{\texttt{direct\_neutral}:} asks whether the solution is completely correct (``\texttt{None}'') or contains an error (``\texttt{Step k}''), scoring $\log P(\text{``None''})$ and $\log P(\text{``Step }k\text{''})$ for $k=1,\dots,T$. Trajectory error log-odds are $\mathrm{logsumexp}_k \log P(\text{``Step }k\text{''}) - \log P(\text{``None''})$, yielding both a native zero-threshold ProcessBench Macro F1 and externally calibrated variants.
+  \item \textbf{\texttt{direct\_error\_known}:} informs the judge that the solution contains at least one error and forces assistant prefix ``\texttt{Step}'', scoring candidates ``\texttt{ k}'' for $k=1,\dots,T$ (strictly comparable to standard failed-trace localization prompts).
+\end{itemize}
+Every step candidate includes a non-digit lookahead guard ($\log P(\text{next token}\notin\{\text{0--9}\})$) to prevent prefix collisions (e.g.\ ``\texttt{Step 1}'' matching ``\texttt{Step 12}''). Because \texttt{Qwen3\_5GatedDeltaNet} only invokes its recurrent/causal-conv cache update path when decoding 1 token at a time, our single-prefill cache-cloning scorer (\texttt{candidate\_logprobs\_kv\_clone}) clones the prefix hybrid cache and steps multi-token candidates one token at a time, verified against unbatched zero-padding full forward passes before full evaluation.
+
+\subsection{Zero-Shot Reasoning Prompting Judge (\texttt{prompt\_reasoning}, \texttt{enable\_thinking=True})}
+Direct prompting with \texttt{enable\_thinking=False} forbids intermediate chain-of-thought verification and therefore understates the ceiling of a reasoning-capable LLM judge. We therefore evaluate frozen \texttt{Qwen/Qwen3.5-9B} in \textbf{thinking mode} (\texttt{enable\_thinking=True}): given the neutral ProcessBench-compatible prompt (asking for ``\texttt{None}'' if all steps are valid or ``\texttt{Step k}'' for the earliest incorrect step), the model generates a bounded chain-of-thought critique (up to $B_{\text{think}}$ thinking tokens) before emitting its final verdict (or having ``\texttt{</think>\textbackslash n\textbackslash n}'' appended at the budget cap), followed by exact candidate log-probability scoring over ``\texttt{None}'' and ``\texttt{Step 1..T}''. This yields both threshold-free localization and native ProcessBench Macro F1 under reasoning, enabling an explicit accuracy-versus-compute comparison against single-pass discriminative LoRA (which requires zero generation tokens and runs orders of magnitude faster).
+
+\subsection{Matched-Architecture Step-Level Supervised LoRA Ceiling (\texttt{step\_supervised\_lora})}
+To establish the exact architectural upper bound when full step-level annotations are available, we train the \textbf{exact same model} as our outcome-only LoRA arms (\texttt{Qwen3.5-9B} \texttt{bf16}, \texttt{lm\_head} deleted, identical 43.28M LoRA adapters + 12.3k float32 \texttt{StepValueHead}, identical trace formatting, optimizer, and LR schedule) using ground-truth step labels on PRM800K \texttt{train\_mc} (8{,}301 traces: 7{,}135 with human earliest error $t^\star\ge 0$ and 1{,}166 with no error). Following standard prefix-valid PRM supervision:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item On error-free traces ($t^\star=-1$), every step $t\in\{1,\dots,T\}$ receives target $y_t=1$.
+  \item On erroneous traces ($t^\star\ge 1$), prefix steps $t<t^\star$ receive $y_t=1$, the earliest error step receives $y_{t^\star}=0$, and unannotated post-error steps $t>t^\star$ are masked out.
+\end{itemize}
+Minimizing exact prefix-valid step binary cross-entropy,
+\[
+\ell_{\text{step}}(z, t^\star) = \sum_{t < t^\star}\softplus(-z_t) + \ind[t^\star\ge 1]\,\softplus(z_{t^\star}),
+\]
+is mathematically equivalent to maximizing $\log q_{t^\star}(z)$ on erroneous traces and $\log\hat{P}(Y{=}1\mid\tau)$ on error-free traces—making \texttt{step\_supervised\_lora} the exact step-supervised counterpart of our noisy-OR survival objective. Checkpoint selection monitors validation prefix-valid step NLL on \texttt{prm800k\_val}, and evaluation applies the exact same locked $\log q_t(z)$ and ProcessBench F1 pipeline.
+
+\subsection{Prior-Campaign Reference Baselines (C001--C004)}
+For continuity across our experimental lineage, we contextualize C005 against three earlier reference bars on the same locked PRM800K and ActPRM splits:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{Token-level generative log-ratio LoRA (C004):} separate \texttt{Qwen3.5-9B} LoRA models fine-tuned on passing vs.\ failing traces (DExperts/GeDi-style) scoring steps by summed token log-probability ratios $\sum_{j\in s_t}\log\frac{p_A(w_j)}{p_B(w_j)}$.
+  \item \textbf{Frozen \texttt{Qwen3-8B} outcome-only probes (C001--C002):} per-step prefix value probes and causal survival Transformers trained on frozen Layer-27 \texttt{Qwen3-8B} embeddings from binary outcomes.
+  \item \textbf{Sibling-contrastive distillation on frozen \texttt{Qwen3-8B} (C003):} single-trace \texttt{StepBiTransformer} students distilled from training-time same-task sibling comparisons scored by frozen \texttt{Qwen3-8B}.
+\end{itemize}
+
+\begin{thebibliography}{9}\setlength{\itemsep}{1pt}\footnotesize
+\bibitem{lightman2023} H.~Lightman, V.~Kosaraju, Y.~Burda, et al. Let's Verify Step by Step. \emph{ICLR}, 2024 (arXiv:2305.20050).
+\bibitem{duan2025} K.~Duan, et al. Efficient Process Reward Model Training via Active Learning (ActPRM). arXiv:2504.10559, 2025.
+\bibitem{processbench2025} C.~Zheng, Z.~Zhang, B.~Zhang, et al. ProcessBench: Identifying Process Errors in Mathematical Reasoning. arXiv:2412.06559, 2024.
+\bibitem{pure2025} J.~Cheng, R.~Qiao, L.~Li, et al. Stop Summation: Min-Form Credit Assignment Is All Process Reward Model Needs for Reasoning (PURE). arXiv:2504.15275, 2025.
+\bibitem{qwen3} Qwen Team. Qwen3 Technical Report. arXiv:2505.09388, 2025.
+\end{thebibliography}
+\end{document}

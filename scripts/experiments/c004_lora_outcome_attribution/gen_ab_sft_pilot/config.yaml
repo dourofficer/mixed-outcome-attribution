@@ -1,0 +1,27 @@
+setup:
+  dataset:
+    - actprm_auto_outcome_k2_v1
+    - prm800k_auto_outcome_1500x8_v1
+    - processbench_v1
+  model: qwen35_9b_lora_v1
+  metric: first_error_step_v1
+params:
+  seed: 20261208
+  arms: [mixed_within_task, pooled_matched, pooled_full]
+  lr: 1.0e-4
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  warmup_ratio: 0.05
+  grad_accum_steps: 32
+  lm_head_chunk_size: 512
+  matched_epochs: 3
+  matched_eval_every: 31
+  pooled_full_opt_steps: 380
+  pooled_full_eval_every: 63
+  val_nll_max_samples: 256
+  actprm_val_score_max: 2000
+  smoke_train_traces: 16
+  smoke_val_traces: 8
+  smoke_eval_traces: 16
+  smoke_grad_accum: 4
+  smoke_opt_steps: 4

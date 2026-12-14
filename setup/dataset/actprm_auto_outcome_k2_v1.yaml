@@ -1,0 +1,12 @@
+# ActPRM (math chain-of-thought rollouts), strictly task-disjoint K=2 splits with automatic boxed-answer outcomes.
+name: ActPRM, 12,000 train + 3,000 val + 2,000 test K=2 tasks, automatic outcome
+source: data/lrm_traces/normalized/actprm/data.jsonl
+outcome: boxed final answer extracted from last 2 steps matched to metadata.gold_answer (LaTeX norm + sympy)
+step_labels: first_error_step (automatic, first-error-only; evaluation only)
+filter: {min_steps: 3, max_steps: 30, max_chars: 12000, exact_k: 2}
+seed: 20261206
+splits:
+  train_mc: {tasks: 12000, k: 2}
+  val: {tasks: 3000, k: 2}
+  test: {tasks: 2000, k: 2}
+splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl

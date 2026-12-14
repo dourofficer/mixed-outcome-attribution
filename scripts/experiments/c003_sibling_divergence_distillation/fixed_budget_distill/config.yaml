@@ -1,0 +1,36 @@
+setup:
+  model:
+    - qwen3_8b_frozen_v1
+    - qwen3_8b_sibling_comparator_v1
+  dataset:
+    - prm800k_auto_outcome_1500x8_v1
+    - actprm_auto_outcome_k2_v1
+    - actprm_k1_budget_24k_v1
+  metric: first_error_step_v1
+
+params:
+  layer_idx: 27
+  max_seq_len: 4096
+  max_batch: 1
+  prm800k:
+    embedding: assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+    splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+    mixed_train_single: assets/experiments/c003_sibling_divergence_distillation/train_pseudolabels/prm800k/single_direct.jsonl
+    mixed_train_sibling: assets/experiments/c003_sibling_divergence_distillation/train_pseudolabels/prm800k/sibling_direct.jsonl
+    mixed_val_single: assets/experiments/c003_sibling_divergence_distillation/comparator_audit/prm800k/single_direct.jsonl
+    mixed_val_sibling: assets/experiments/c003_sibling_divergence_distillation/comparator_audit/prm800k/sibling_direct.jsonl
+  actprm:
+    embedding: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_L27.npz
+    splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+    mixed_train_single: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/train/single_direct.jsonl
+    mixed_train_sibling: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/train/sibling1_direct.jsonl
+    mixed_val_single: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/val/single_direct.jsonl
+    mixed_val_sibling: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/val/sibling1_direct.jsonl
+  test_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  epochs: 40
+  recipes:
+    - {arch: StepBiTransformer, conf_weight: true}
+    - {arch: StepBiTransformer, conf_weight: false}
+    - {arch: StepMLP, conf_weight: false}
+  budget_seed: 20261207
+  smoke_traces: 16

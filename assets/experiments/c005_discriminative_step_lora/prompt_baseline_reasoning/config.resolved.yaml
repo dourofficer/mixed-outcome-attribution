@@ -1,0 +1,133 @@
+setup:
+  dataset:
+  - id: prm800k_auto_outcome_1500x8_v1
+    sha256: ebda818e0266c845b7365a066636cd91c4f05f851625cab0ff7dc7320c8f9dd7
+    content:
+      name: PRM800K, 1,500 training tasks x up to 8 solutions, automatic outcome
+      source: data/lrm_traces/normalized/prm800k/data.jsonl
+      outcome: metadata.pre_generated_answer matched to metadata.gold_answer (LaTeX
+        normalisation, then sympy)
+      step_labels: human first_error_step
+      filter:
+        min_steps: 3
+        max_steps: 40
+        max_chars: 12000
+      seed: 20261203
+      splits:
+        train_mc:
+          tasks: 1500
+          max_k: 8
+        val:
+          tasks: 300
+          max_k: 8
+        test: official test split, every trace that passes the filter
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+      counts:
+        train_traces: 8301
+        train_pass: 804
+        train_mixed_tasks: 760
+        val_traces: 1637
+        test_traces: 2595
+        test_failed_with_label: 2013
+        test_failed_early: 1957
+  - id: processbench_v1
+    sha256: 08373099a0d6a6e20d7d05dd910859ef7c8c746bd87598490a37d13c616b237e
+    content:
+      name: ProcessBench zero-shot OOD math CoT benchmark (4 subsets)
+      hf_dataset: Qwen/ProcessBench
+      subsets:
+      - gsm8k
+      - math
+      - olympiadbench
+      - omnimath
+      splits_file: assets/experiments/c004_lora_outcome_attribution/prep_processbench/processbench_test.jsonl
+      label_semantics: first_error_step (0-indexed; -1 means all steps correct)
+  - id: actprm_auto_outcome_k2_v1
+    sha256: bb452b56f1367727160d10cdc917b69ada0db71d1d5919654de160ce1d2ae2ee
+    content:
+      name: ActPRM, 12,000 train + 3,000 val + 2,000 test K=2 tasks, automatic outcome
+      source: data/lrm_traces/normalized/actprm/data.jsonl
+      outcome: boxed final answer extracted from last 2 steps matched to metadata.gold_answer
+        (LaTeX norm + sympy)
+      step_labels: first_error_step (automatic, first-error-only; evaluation only)
+      filter:
+        min_steps: 3
+        max_steps: 30
+        max_chars: 12000
+        exact_k: 2
+      seed: 20261206
+      splits:
+        train_mc:
+          tasks: 12000
+          k: 2
+        val:
+          tasks: 3000
+          k: 2
+        test:
+          tasks: 2000
+          k: 2
+      splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+  model:
+    id: qwen35_9b_judge_v1
+    sha256: 465e0f9d504733aed72957c61d2eeff62aade5ccf02349998c7f5aa9a52cc121
+    content:
+      name: Qwen3.5-9B, frozen zero-shot direct first-error judge
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 4096
+      trace_format: '"Problem:\n{prompt}\n\n", then "Step {k}:\n{step}\n\n" per step'
+      user_message: 'The following is a problem and a step-by-step solution. Determine
+        whether the solution is completely correct or contains an error. If all steps
+        are correct, answer "None". Otherwise, answer with the number of the earliest
+        incorrect step, in the form "Step k".
+
+
+        {trace}Which step contains the first error (or "None" if all steps are correct)?'
+      error_known_user_message: 'The following is a problem and a step-by-step solution.
+        The solution contains at least one error.
+
+
+        {trace}Which step contains the first error? Answer with the number of the
+        earliest incorrect step, in the form "Step k."'
+      chat_template: tokenizer default, single user message, enable_thinking=false
+      modes:
+        direct_neutral:
+          enable_thinking: false
+          answer_prefix: ''
+          none_candidate: None
+          step_candidate: Step {k}
+        direct_error_known:
+          enable_thinking: false
+          answer_prefix: Step
+          step_candidate: ' {k}'
+  metric:
+    id: first_error_step_v1
+    sha256: a42e3716c539f9b6a5fe7c8300de194a21dfefbecf15e4cb43d49d067d74808f
+    content:
+      name: first-error localisation, all and early failed traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed test trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+params:
+  seed: 20261210
+  max_prompt_tokens: 3072
+  max_think_tokens: 1536
+  gen_batch_size: 16
+  temperature: 0.6
+  top_p: 0.95
+  top_k: 20
+  max_traces_per_split: 800
+  smoke_eval_traces: 16
+  smoke_think_tokens: 64
+  smoke_batch_size: 4

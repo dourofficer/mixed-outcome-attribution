@@ -1,0 +1,12 @@
+# Frozen causal encoder for step embeddings.
+# Frozen: used by the pilot runs of 2026-12-03. To change anything, copy to _v2.
+name: Qwen3-8B, frozen, mean-pooled step embeddings
+path: /export/home3/thanhdo/hub/Qwen/Qwen3-8B
+n_layers: 36
+hidden_size: 4096
+dtype: bf16
+attn_implementation: flash_attention_2
+max_seq_len: 4096                     # traces with more tokens are dropped
+format: '"Problem:\n{prompt}\n\n", then "Step {k}:\n{step}\n\n" per step; no special tokens'
+pooling: mean of the hidden states over the tokens of the prompt (h_0) and of each step (h_t)
+layers: {"0.5": 18, "0.75": 27}       # fraction of depth -> layer index

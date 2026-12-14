@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Gate 1a: zero-LLM embedding sibling divergence on mixed-task validation failures (CPU).
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+export UV_NO_SYNC=1
+
+CAMPAIGN=c003_sibling_divergence_distillation
+NAME=emb_sibling_div
+SMOKE=${SMOKE:-0}
+OUT=assets/experiments/$CAMPAIGN/$NAME
+[[ "$SMOKE" == 1 ]] && OUT=$OUT/smoke
+mkdir -p "$OUT/logs"
+
+rm -f "$OUT/.failed" "$OUT/.done"
+trap 'rc=$?; if [[ $rc -ne 0 ]]; then touch "$OUT/.failed"; fi' EXIT
+
+uv run python -m src.utils.config resolve "scripts/experiments/$CAMPAIGN/$NAME/config.yaml" --out "$OUT"
+CONFIG=$OUT/config.resolved.yaml
+FLAG=""
+[[ "$SMOKE" == 1 ]] && FLAG="--smoke"
+
+if [[ -f "$OUT/.eval.done" ]]; then
+  echo "eval: already done, skipping"
+else
+  uv run python -m "src.experiments.$CAMPAIGN.$NAME.run" --config "$CONFIG" --out "$OUT" $FLAG 2>&1 | tee "$OUT/logs/eval.log"
+  if [[ ! -s "$OUT/emb_sibling_div_val.json" ]]; then echo "missing $OUT/emb_sibling_div_val.json" >&2; exit 1; fi
+  touch "$OUT/.eval.done"
+fi
+
+touch "$OUT/.done"
+echo "done -> $OUT/emb_sibling_div_val.json"

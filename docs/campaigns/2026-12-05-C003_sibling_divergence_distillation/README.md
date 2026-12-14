@@ -1,0 +1,68 @@
+# Campaign: training-time sibling divergence and single-trace distillation
+
+**Campaign:** C003   **Opened:** 2026-12-05   **Nodes:** D004   **Launch:** auto   **Status:** closed 2026-12-07
+
+**Experiments folder:** `c003_sibling_divergence_distillation` under `src/experiments/`, `scripts/experiments/` and `assets/experiments/`
+
+## Question
+
+Can training-time sibling divergence—contrasting each failed rollout $\tau^-_{i,k}$ against passing sibling rollouts $\{\tau^+_{i,j}\}$ on the exact same task $x_i$ strictly during training, with zero step labels, zero gold-answer text, and zero test-time siblings—produce step pseudo-labels that significantly outperform a matched $K=1$ single-trace judge `(x_i, tau-_i)` and distill into a single-trace student that beats both the $K=1$ distilled student and the representation-based outcome-only winners of C002 (`0.287` VersaPRM early Step@1, `0.332` PRM800K Step@1)?
+
+Hypothesis: C001 showed only marginal gains from multiple rollouts per task (+0.8 pts all, +3.4 pts early on VersaPRM) because pooled outcome losses barely exploit cross-rollout contrast. Explicitly contrasting $\tau^-_{i,k}$ against passing siblings $\{\tau^+_{i,j}\}$ of the same task during training removes task-difficulty confounding and turns hard step verification into much easier error diffing; distilling those soft step distributions transfers the $K>1$ signal to single-trace test time.
+
+## Decision
+
+If Gate 1 (validation pseudo-label audit on mixed-outcome tasks) passes, run Gate 2 (generate `train_mc` pseudo-labels and distill into single-trace students evaluated on validation and locked ten-seed test). If Gate 2 beats both the matched $K=1$ distilled student and D003 outcome-only scorers (`0.287` VersaPRM early, `0.332` PRM800K), sibling-divergence distillation becomes the project's primary mixed-outcome method and advances to LoRA students and tool-use agent trajectories. If Gate 1 fails its kill bar, stop immediately with no rescue runs.
+
+## Done condition
+
+1. Gate 1 audit table on all mixed-task labeled validation failures of VersaPRM (505) and PRM800K (567) for embedding sibling divergence (`emb_sibling_div`) and Qwen3-8B comparator modes (`comparator_audit`: `single_direct`, `sibling1_direct`, `sibling_ens_direct`, plus a stratified 200-trace `single_reasoning` vs `sibling1_reasoning` audit).
+2. If Gate 1 passes, Gate 2 ten-seed locked test table (`distill_student`) comparing single-trace students distilled from sibling pseudo-labels vs matched $K=1$ single-trace pseudo-labels, beside D003 outcome-only winners (`0.287` / `0.332`), D001 step-label upper bounds (`0.462` / `0.519`), and C002 `judge_baseline`, stratified by all test failures, early errors, and hard ($\hat{p}_i = 0$) vs mixed test tasks.
+
+## Kill bar
+
+At Gate 1: if neither `sibling_direct` / `sibling_ens_direct` nor `sibling1_reasoning` beats its matched `single_*` ($K=1$) baseline by at least +5 points Step@1 on either dataset (or fails to exceed D003 outcome-only `0.287` VersaPRM early / `0.332` PRM800K), stop the line and report. At Gate 2: if the sibling-distilled single-trace student fails to beat both the matched $K=1$ distilled student and D003 outcome-only (`0.287` / `0.332`) on locked ten-seed test, mark D004 failed with no rescue tweaks.
+
+## Experiments
+
+| Experiment | Answers | After | Cards | Status |
+| ---------- | ------- | ----- | ----- | ------ |
+| `emb_sibling_div` | Gate 1a: on cached Layer-27 embeddings, how accurately does zero-LLM closest-sibling cosine divergence (with change-point, drop, and argmax readouts) localize the first error step on mixed-task validation failures? | none | 0 (CPU) | done → worklogs/emb_sibling_div.md |
+| `comparator_audit` | Gate 1b: using the same Qwen3-8B backbone with KV-cached candidate scoring, how much does conditioning on same-task passing sibling(s) `(x_i, tau+_i, tau-_i)` improve pseudo-label Step@1 and offset over single-trace `(x_i, tau-_i)` in direct mode (all 505+567 mixed val failures) and reasoning mode (200 stratified val failures)? | none | 2 | done → worklogs/comparator_audit.md |
+| `train_pseudolabels` | Gate 2a: generate soft step pseudo-labels on `train_mc` mixed-task failures (2,228 VersaPRM + 2,726 PRM800K) for the winning sibling mode from Gate 1 and its matched $K=1$ single-trace control | `comparator_audit` | 4 | done → worklogs/train_pseudolabels.md |
+| `distill_student` | Gate 2b: train single-trace student heads (StepMLP and StepTransformer on frozen Layer-27 embeddings, apples-to-apples with D001/D003) via soft/hard distillation from sibling vs $K=1$ pseudo-labels; select hyperparameters on val, then evaluate once over ten seeds on locked test splits (including generalization to $\hat{p}_i = 0$ test tasks) | `train_pseudolabels` | 1 | done → worklogs/distill_student.md |
+| `actprm_prep` | ActPRM extension: create task-disjoint $K=2$ splits (12k train / 3k val / 2k test) with strictly automatic boxed-answer outcomes and extract frozen Qwen3-8B Layer-27 step embeddings | none | 4 | done → worklogs/actprm.md |
+| `actprm_comparator` | ActPRM extension: Gate 1a embedding divergence + Gate 1b Qwen3-8B comparator audit on val mixed failures (direct + 120 reasoning) + Gate 2a train mixed pseudo-labels + test direct judge reference | `actprm_prep` | 4 | done → worklogs/actprm.md |
+| `actprm_distill` | ActPRM extension: locked 10-seed test comparison of sibling vs $K=1$ distilled students beside D003 outcome-only baselines (`c001_value_reldrop`, `factv2_g0.2_bal`, `gated_min_edge_excess`) and step-label oracles | `actprm_comparator` | 1 | done → worklogs/actprm.md |
+| `sibling_reasoning_fix` | Anti-anchoring prompt fixes (`fix1_unnumbered_after`, `fix2_sibling_laststep`, budget-matched `fix3_two_stage_check`) on the exact 120-trace PRM800K & ActPRM val reasoning subsets plus direct-mode checks | `comparator_audit`, `actprm_comparator` | 2 | done → worklogs/sibling_reasoning_fix.md |
+| `fixed_budget_distill` | Fair fixed-rollout-budget comparison: `k1_single` (all fails + true $K=1$ budgets `24k×1` on ActPRM and `1500×1` on PRM800K) vs `hybrid` (`sibling1` on mixed + `k1_single` on $\hat{p}=0$) vs `sibling1_mixed` (10 seeds locked test) | `train_pseudolabels`, `actprm_comparator` | 4 + 1 | done → worklogs/fixed_budget_distill.md |
+
+## Approach
+
+Reuses cached Layer-27 embeddings (`versaprm_L27.npz`, `prm800k_L27.npz`) and splits (`versaprm_splits.jsonl`, `prm800k_splits.jsonl`) from C001; both datasets have <2.1% exact step-1 match and 0.0% exact step-1--2 match across siblings, confirming independent root-level rollouts. Shared KV-cached candidate log-probability scoring lives in `src/utils/llm_judge.py` and is verified numerically equivalent to naive full-prefix scoring before running GPU jobs. Test splits are untouched until the final locked evaluation of `distill_student`.
+
+## Closing summary
+
+Written on 2026-12-07.
+
+- **Outcome:** done condition met (Gate 1 audit, Gate 2 ten-seed locked test on PRM800K and VersaPRM, out-of-sample ActPRM replication with strictly automatic outcomes, anti-anchoring reasoning audit `sibling_reasoning_fix`, and strict fixed-rollout-budget comparison `fixed_budget_distill` all complete).
+- **Result:**
+  - Zero-LLM embedding sibling divergence (`assets/experiments/c003_sibling_divergence_distillation/emb_sibling_div/emb_sibling_div_val.json`, `assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/actprm_comparator.json`): best same-task cosine divergence reaches only 0.194 Step@1 (0.248 early) on VersaPRM, 0.146 (0.154 early) on PRM800K, and 0.150 on ActPRM, unusable as a Stage-1 teacher.
+  - Stage-1 Qwen3-8B comparator audit on mixed validation failures (`assets/experiments/c003_sibling_divergence_distillation/comparator_audit/comparator_audit_val.json`, `assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/actprm_comparator.json`): in direct mode (`enable_thinking=False`, passing sibling before failed trace, zero gold-answer text), `sibling1_direct` lifts Step@1 by +6.3 pts on PRM800K (`0.376 → 0.439`, AUROC `0.757 → 0.796`; 3-sibling ensemble `0.437` adds nothing) and +3.6 pts on ActPRM (`0.413 → 0.449`, early `0.411 → 0.452`, AUROC `0.768 → 0.779`), but only +0.8 pts on VersaPRM (`0.224 → 0.232`, AUROC `0.469 → 0.495`) while sharpening overconfidently on `train_mc` (`max_p = 0.767`, `norm_H = 0.300`).
+  - Anti-anchoring reasoning audit on 120-trace validation subsets (`assets/experiments/c003_sibling_divergence_distillation/sibling_reasoning_fix/sibling_reasoning_fix.json`): naive sibling-prepended v1 reasoning drops -12.5 pts on PRM800K (`0.717 → 0.592`) and -11.7 pts on ActPRM (`0.700 → 0.583`) via premature anchoring; moving the sibling after the failed trace as unnumbered prose (`fix1_unnumbered_after`: `0.675` / `0.667`), last-step only (`fix2_sibling_laststep`: `0.683` / `0.675`), or budget-matched two-stage verify-then-compare (`fix3_two_stage_check`, 1,280+768=2,048 tok: `0.692` PRM800K / `0.708` ActPRM) recovers +8.3 to +12.5 pts and essentially ties `single_reasoning` (`0.717` / `0.700`), while moving the sibling after the failed trace in direct mode erases direct sibling gains (`0.439 → 0.358` PRM800K; `0.449 → 0.372` ActPRM).
+  - Stage-2 locked ten-seed test distillation (`assets/experiments/c003_sibling_divergence_distillation/distill_student/distill_test.json`, `assets/experiments/c003_sibling_divergence_distillation/actprm_distill/actprm_distill.json`): the exact same locked single-trace student recipe (`sibling1__StepBiTransformer__T1_soft_cw`, frozen Layer-27 embeddings, zero step labels, zero test-time siblings) reaches **0.397 ± 0.008** Step@1 (0.405 early, AUROC `0.813`, hard $\hat{p}=0$ `0.377`) on PRM800K (`n=2,013`) vs matched $K=1$ `0.347 ± 0.016` (+5.0 pts), D003 `0.332 ± 0.014` (+6.5 pts), zero-shot direct judge `0.320` (+7.7 pts), and `oracle_mixed` `0.434 ± 0.006`; and replicates on ActPRM (`n=1,716`) at **0.428 ± 0.010** Step@1 (AUROC `0.816`, hard $\hat{p}=0$ `0.424`) vs matched $K=1$ `0.390 ± 0.009` (+3.8 pts), D003 `0.178 ± 0.005` (+25.0 pts), zero-shot direct judge `0.379` (+4.9 pts), and `oracle_mixed` `0.448 ± 0.009`. On VersaPRM (`n=942` / 670 early), sibling distillation is negative (`0.206 ± 0.007` all / `0.289 ± 0.010` early vs `k1_single` `0.241` / `0.339` and D003 `0.347` / `0.287`), tracking the weak and overconfident Stage-1 VersaPRM direct teacher.
+  - Fair fixed-rollout-budget comparison (`assets/experiments/c003_sibling_divergence_distillation/fixed_budget_distill/fixed_budget_distill.json`): adding $\hat{p}_i=0$ traces degrades `k1_single` (`0.353 → 0.339` PRM800K; `0.389 → 0.381/0.388` ActPRM) because single-trace direct teacher accuracy drops on $\hat{p}_i=0$ validation tasks (`0.376 → 0.300` PRM800K; `0.413 → 0.394` ActPRM). Under strict equal rollout budgets ($N \cdot K$), `sibling1_mixed` (`BiTrans_cw`) reaches **0.398 ± 0.007** (AUROC `0.812`, hard $\hat{p}=0$ `0.375`) vs `k1_single_all` `0.339 ± 0.010` (+5.9 pts, +0.073 AUROC) on PRM800K (`budget1500_hybrid_w1` `0.363 ± 0.009` vs `budget1500_k1_1500x1` `0.336`–`0.345` at 1,500 rollouts), and **0.429 ± 0.007** (AUROC `0.816`, hard $\hat{p}=0$ `0.425`) vs true fixed-budget `k1_single_24kx1` `0.388 ± 0.007` (+4.1 pts, +0.047 AUROC; +3.6 pts over best `24k×1` StepMLP `0.393`) on ActPRM using 2.7×–9.1× less pseudo-labeling compute.
+- **Ruling (D004, worked):** adopt training-time sibling-divergence distillation (`sibling1_direct` on mixed-outcome tasks $\to$ `StepBiTransformer__T1_soft_cw`, zero step labels, zero gold-answer text) as the project's primary mixed-outcome attribution method on math CoT (0.398 PRM800K, 0.429 ActPRM on locked ten-seed test under strict fixed rollout budgets, generalizing to hard $\hat{p}=0$ test tasks with 2.7×–9.1× less teacher compute), conditioned on verifying a positive Stage-1 comparator gain and calibration check before deployment (as VersaPRM demonstrates).
+- **Rules out:**
+  - unsupervised cosine sibling divergence on frozen Layer-27 embeddings as a Stage-1 math-CoT pseudo-labeler (`emb_sibling_div`, `actprm_comparator`);
+  - multi-sibling ensembling (up to 3 siblings) in direct mode over the single closest passing sibling (`comparator_audit`);
+  - blindly distilling from a sibling comparator without checking Stage-1 teacher gain and calibration (`distill_student` on VersaPRM);
+  - naively prepending a numbered passing sibling into thinking-mode prompts (`comparator_audit`, `actprm_comparator`) or placing the sibling after the failed trace in direct mode (`sibling_reasoning_fix`);
+  - expecting sibling-conditioned reasoning to substantially beat budget-matched $K=1$ reasoning on self-contained math CoT (`sibling_reasoning_fix`);
+  - the hypothesis that $K>1$ distillation wins only by restricting $K=1$ to mixed tasks or denying $K=1$ additional distinct tasks at equal rollout budget $N \cdot K$ (`fixed_budget_distill`);
+  - relying on pure outcome-only representation scorers (D003) under realistic automatic answer-verification noise (`actprm_distill`, where D003 collapses to `0.178`).
+- **Left open:**
+  - interactive tool-use and multi-agent failure attribution with $K>1$ root-level rollouts, where single-trace `<think>` cannot reconstruct hidden environment state;
+  - upgrading the single-trace student from frozen Layer-27 embeddings (ceiling ~0.46–0.49) to LoRA fine-tuning, plus zero-shot transfer (e.g., ProcessBench);
+  - label-free Stage-1 teacher calibration/sharpness gating to catch VersaPRM-style overconfident sibling distillation without validation step labels;
+  - re-verifying ActPRM outcome-only representation baselines under a stricter symbolic math equivalence grader (`math_verify`).

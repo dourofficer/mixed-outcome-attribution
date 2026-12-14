@@ -1,0 +1,12 @@
+# Rollouts per task against task breadth for the per-step value probe, VersaPRM layer 27.
+setup:
+  dataset: versaprm_rollouts_1000x8_v1
+  model: qwen3_8b_frozen_v1
+  metric: first_error_step_v1
+params:
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+  smoke_embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/smoke/smoke_L27.npz
+  seeds: [0, 1, 2]
+  epochs: 35                 # maximum; early stopping with patience 7 on the validation outcome loss

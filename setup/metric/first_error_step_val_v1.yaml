@@ -1,0 +1,15 @@
+# Localisation of the first error step on failed validation traces that carry a step label.
+# The definitions are those of first_error_step_v1; only the split differs. For development, never for a reported number.
+name: first-error localisation on the validation split, all and early failed traces
+prediction: argmax of the step scores
+metrics:
+  step1: predicted step equals the first error step
+  step1_pm1: predicted step within one step of it
+  mrr: reciprocal rank of the first error step, ties averaged
+  auroc_1st: per-trace AUROC of the first error step against the other steps, ties averaged, mean over traces
+  auroc_all: per-trace AUROC of every labelled error step against the unlabelled steps
+  offset: mean of predicted minus true step; positive is late
+strata:
+  all: every failed validation trace with a step label
+  early: those whose first error is before the last step (t* < T)
+seeds: mean and population standard deviation over the seeds of a run

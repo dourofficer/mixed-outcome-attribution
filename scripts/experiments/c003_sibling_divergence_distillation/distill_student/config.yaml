@@ -1,0 +1,33 @@
+setup:
+  dataset:
+    - versaprm_rollouts_1000x8_v1
+    - prm800k_auto_outcome_1500x8_v1
+  model: qwen3_8b_frozen_v1
+  metric:
+    - first_error_step_val_v1
+    - first_error_step_v1
+params:
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  teacher_mode: direct
+  teacher_kinds: [k1_single, sibling1]
+  train_pseudolabels_dir: assets/experiments/c003_sibling_divergence_distillation/train_pseudolabels
+  val_pseudolabels_dir: assets/experiments/c003_sibling_divergence_distillation/comparator_audit
+  epochs: 40
+  val_seeds: [0, 1, 2]
+  test_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  val_grid:
+    - {arch: StepMLP, temp: 1.0, hard: false, conf_weight: false}
+    - {arch: StepMLP, temp: 1.0, hard: false, conf_weight: true}
+    - {arch: StepMLP, temp: 0.5, hard: false, conf_weight: false}
+    - {arch: StepMLP, temp: 1.0, hard: true, conf_weight: false}
+    - {arch: StepBiTransformer, temp: 1.0, hard: false, conf_weight: false}
+    - {arch: StepBiTransformer, temp: 1.0, hard: false, conf_weight: true}
+    - {arch: StepBiTransformer, temp: 0.5, hard: false, conf_weight: false}
+    - {arch: StepBiTransformer, temp: 1.0, hard: true, conf_weight: false}
+  # Locked single-recipe candidates evaluated once on test over 10 seeds (one per arch)
+  test_recipes:
+    - {arch: StepMLP, temp: 1.0, hard: false, conf_weight: false}
+    - {arch: StepBiTransformer, temp: 1.0, hard: false, conf_weight: false}
+    - {arch: StepBiTransformer, temp: 1.0, hard: false, conf_weight: true}

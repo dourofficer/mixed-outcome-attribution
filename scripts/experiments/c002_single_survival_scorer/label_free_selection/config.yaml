@@ -1,0 +1,15 @@
+# Label-free selection: do diagnostics from validation outcomes rank the trained representation-based scorers as validation step labels do?
+setup:
+  dataset: [versaprm_rollouts_1000x8_v1, prm800k_auto_outcome_1500x8_v1]
+  model: qwen3_8b_frozen_v1
+  metric: first_error_step_val_v1
+params:
+  sources:                                     # validation summary with common terminal NLL and full label-free diagnostics (including C001 refs)
+    factorised_v2: assets/experiments/c002_single_survival_scorer/factorised_v2/factorised_v2_val.json
+  smoke_sources:
+    factorised_v2: assets/experiments/c002_single_survival_scorer/factorised_v2/smoke/factorised_v2_val.json
+  auroc_margin: 0.02                           # outcome-quality gate for gated_min_edge_excess: within 0.02 of pool best terminal AUROC
+  targets:                                     # the Step@1 subset the campaign judges each dataset by
+    versaprm_L27: early
+    prm800k_L27: all
+    smoke_L27: all

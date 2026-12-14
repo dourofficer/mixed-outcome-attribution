@@ -1,0 +1,138 @@
+setup:
+  dataset:
+  - id: agentic_trajectories_v1_2_optA_v1
+    sha256: 577c5059df6c9abb9e42959f0db2f20da1e54570a8a1c24eea9fa4d6733b3004
+    content:
+      name: Agentic Trajectories v1.2 Option A (0% GAIA, 90% web/coding with capped
+        timeouts, 10% math keeping all 97 fails)
+      source: https://huggingface.co/datasets/nguyenthanhdo/trajectories-v1.2
+      outcome: binary task success (correct == True vs is_clean_fail == True; rollout
+        errors and judge parse failures removed)
+      step_labels: none (outcome-only training)
+      filter:
+        drop_sources:
+        - gaia
+        exclude_rollout_errors: true
+        require_judge_parse_ok: true
+        require_clean_fail: true
+        web_coding_sources:
+        - dabench
+        - dsqa
+        - frames
+        - taskcraft
+        - webwalkerqa
+        math_sources:
+        - math
+        max_web_timeout_fails: 115
+        math_target_ratio: 0.1
+        keep_all_math_fails: true
+        strip_termination_phrases: true
+      seed: 20261213
+      output_file: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/train_trajectories_optA.jsonl
+  - id: agentic_eval_benchmarks_v1
+    sha256: c3f22cc3b6b4c53eba704116a0dcab022233328ec0a1555d54c2967b26573940
+    content:
+      name: Agentic OOD Failure Attribution Benchmarks (Who&When HC, TraceElephant
+        M1 GAIA & AB, MP-Bench M1 GAIA)
+      source: ../failure-attribution-research/data/attribution
+      benchmarks:
+        who_and_when_hc:
+          path: who_and_when/Who&When/Hand-Crafted
+          n_expected: 58
+          label_type: single_step
+        traceelephant_m1_gaia:
+          path: traceelephant/extracted/data/magentic-runs-gaia
+          n_expected: 74
+          label_type: single_step
+        traceelephant_m1_ab:
+          path: traceelephant/extracted/data/magentic-runs-assistant-bench
+          n_expected: 16
+          label_type: single_step
+          note: excludes 1 run with mistake_step == "none"; parses "Step 36" -> 36
+        mp_bench_m1_gaia:
+          path: mp_bench
+          subset: MAST/traces/MagenticOne_GAIA
+          exclude_who_and_when_duplicates: true
+          n_expected_maj2: 88
+          n_expected_union: 100
+          label_type: multi_step_any_hit
+      output_dir: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/eval
+  model:
+    id: qwen35_9b_lora_longctx_v1
+    sha256: b820ccd713c6bb14985ca7d10722ef38c9ed043241b8c7a339ab5f71894f08e1
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA long-context (16k train / 32k eval)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 16384
+      eval_max_seq_len: 32768
+      step_truncation:
+        mode: head_tail
+        head_ratio: 0.6
+        obs_max_tokens: 512
+        reason_max_tokens: 1024
+        obs_agents:
+        - WebSurfer
+        - ComputerTerminal
+        - FileSurfer
+        - user
+        - human
+        dynamic_shrink_to_fit: true
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+  metric:
+    id: agentic_topk_hit_v1
+    sha256: bf15eb4d48c6461343d8fbc48ed7a3d251b9f61fd2a0c4be932d680052b2cd99
+    content:
+      name: Agentic Top-1 / Top-3 / Top-5 Hit Accuracy (single-step exact & MP-Bench
+        any-hit)
+      ks:
+      - 1
+      - 3
+      - 5
+      single_step_rule: exact match of ground-truth mistake_step in top-k predicted
+        steps
+      multi_step_rule: any-hit (counts as 1 if top-k predicted steps intersect ground-truth
+        error step set)
+      mp_bench_target_sets:
+      - maj2
+      - union
+      readouts:
+      - prob_drop
+      - first_error_post
+      - neg_logit
+params:
+  seed: 20261213
+  num_epochs: 2
+  batch_size: 16
+  lr_lora: 5.0e-05
+  lr_head: 0.0005
+  init_bias: 0.0
+  softmin_kappa: 1.0
+  weight_decay: 0.01
+  warmup_ratio: 0.08
+  max_grad_norm: 1.0
+  log_every_steps: 10
+  smoke_train_file: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/smoke/train_trajectories_optA.jsonl
+  smoke_eval_dir: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/smoke/eval
+  smoke_train_traces: 8
+  smoke_eval_per_split: 4
+  smoke_epochs: 2
+  smoke_batch_size: 4
+  smoke_max_seq_len: 16384
+  smoke_eval_max_seq_len: 32768

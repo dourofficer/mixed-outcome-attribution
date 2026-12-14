@@ -1,0 +1,22 @@
+# Synthetic traces with one planted first-error step, in the format of the step-embedding files.
+# Generator: src/experiments/c002_single_survival_scorer/synthetic_identification/generate.py
+name: synthetic traces with a planted first error
+dim: 32
+splits: {train_mc: {tasks: 1000, k: 8}, val: {tasks: 250, k: 8}, test: {tasks: 250, k: 8}}
+steps: {min: 4, max: 12}                 # trace length, uniform
+task_difficulty: standard normal; visible in the prompt state and, weaker, in every step state
+hazard: sigmoid(bias + difficulty) per step, the same for every step of a task; a trace passes if and only if no step errs
+bias: solved so that the pass rate over the population equals the condition's pass rate
+state: h_t = 0.7 * h_{t-1} + unit Gaussian noise + signals
+signals:
+  difficulty_prompt: 1.0                 # along the difficulty direction, in h_0
+  difficulty_step: 0.5                   # along the same direction, added to every step
+  error: 2.0                             # along the error direction, added at the first error step only
+  carry: 1.0                             # along a third direction, added to every step after the first error
+  reveal: condition                      # along a fourth direction, +reveal on the last step of a passing trace, -reveal of a failing one
+step_labels: the planted first error step; steps after it are not labelled
+conditions:
+  pass10: {pass_rate: 0.1, reveal: 0.0}
+  pass50: {pass_rate: 0.5, reveal: 0.0}
+  pass10_reveal: {pass_rate: 0.1, reveal: 3.0}
+  pass50_reveal: {pass_rate: 0.5, reveal: 3.0}

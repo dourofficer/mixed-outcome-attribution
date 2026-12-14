@@ -1,0 +1,363 @@
+% Multi-Instance Learning for Identifying Mathematical Reasoning Errors
+% Simple Beamer Presentation
+% Build: ./build_slides.sh  (pdflatex twice; output mil_slides.pdf)
+\documentclass[aspectratio=169,10pt]{beamer}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,colortbl}
+\usepackage{xcolor}
+
+% ---------- clean minimalist theme ----------
+\usetheme{default}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{blocks}[rounded][shadow=false]
+\setbeamersize{text margin left=0.65cm,text margin right=0.65cm}
+
+% ---------- palette (matching report) ----------
+\definecolor{secblue}{rgb}{0.10,0.22,0.48}
+\definecolor{softbg}{rgb}{0.94,0.96,1.00}
+\definecolor{algbg}{rgb}{0.97,0.975,0.985}
+\definecolor{hirow}{rgb}{0.93,0.96,1.00}
+\definecolor{alghi}{rgb}{0.88,0.93,1.00}
+\definecolor{okrow}{rgb}{0.92,0.98,0.92}
+\definecolor{okfr}{rgb}{0.10,0.48,0.16}
+\definecolor{nofr}{rgb}{0.72,0.15,0.12}
+\definecolor{muted}{rgb}{0.42,0.44,0.48}
+\definecolor{rulegray}{rgb}{0.82,0.84,0.88}
+
+\setbeamercolor{title}{fg=secblue}
+\setbeamercolor{subtitle}{fg=muted}
+\setbeamercolor{frametitle}{fg=secblue}
+\setbeamercolor{structure}{fg=secblue}
+\setbeamercolor{normal text}{fg=black!90}
+\setbeamercolor{item}{fg=secblue}
+\setbeamercolor{block title}{fg=secblue,bg=softbg}
+\setbeamercolor{block body}{fg=black!90,bg=softbg}
+
+\setbeamerfont{title}{size=\LARGE,series=\bfseries}
+\setbeamerfont{subtitle}{size=\normalsize}
+\setbeamerfont{frametitle}{size=\large,series=\bfseries}
+\setbeamerfont{block title}{size=\normalsize,series=\bfseries}
+
+% Clean frametitle with thin bottom rule
+\setbeamertemplate{frametitle}{%
+  \vspace{0.35em}%
+  \insertframetitle\par
+  \vspace{-0.45em}%
+  \textcolor{rulegray}{\rule{\textwidth}{0.6pt}}%
+  \vspace{0.1em}%
+}
+
+% Minimal footline: slide number only
+\setbeamertemplate{footline}{%
+  \hfill%
+  \textcolor{muted}{\scriptsize\insertframenumber\,/\,\inserttotalframenumber}%
+  \hspace{1.2em}\vspace{0.6em}%
+}
+
+\newcommand{\Smin}{S_{\min}}
+\newcommand{\yes}[1]{\textcolor{okfr}{\textbf{#1}}}
+\newcommand{\no}[1]{\textcolor{nofr}{\textbf{#1}}}
+\newcommand{\slidefoot}[1]{%
+  \par\vfill
+  {\raggedright
+   \vspace{0.2em}%
+   \noindent\textcolor{rulegray}{\rule{0.24\textwidth}{0.4pt}}\par
+   \vspace{0.15em}%
+   \noindent\tiny\textcolor{muted}{#1}\par}%
+}
+
+\title{Multi-Instance Learning for Outcome-based\\Step-level Failure Attribution}
+\author{Nguyen Thanh Do}
+\date{13 December 2026}
+
+\begin{document}
+
+% =====================================================================
+% Title Slide (unnumbered so content slides are 1--9)
+% =====================================================================
+\begin{frame}[plain,noframenumbering]
+  \titlepage
+\end{frame}
+
+% =====================================================================
+% Slide 1: Failure Attribution as MIL Problem
+% =====================================================================
+\begin{frame}{Failure Attribution as Multi-Instance Learning}
+  \begin{itemize}\setlength{\itemsep}{6pt}
+    \item \textbf{Outcome-only supervision:} Each training trajectory $\tau = (s_1,\dots,s_T)$ for problem $x$ is observed \emph{only} with its binary final outcome $y \in \{0,1\}$ (pass $= 1$, fail $= 0$) --- \textbf{zero step labels}.
+    \item \textbf{Test-time failure attribution:} Given a failed trajectory $(x,\tau)$ with $y=0$, score every step in one forward pass and localize the earliest erroneous step:
+      \[
+        \hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t.
+      \]
+    \item \textbf{MIL formulation:} Each trajectory $\tau = (s_1,\dots,s_T)$ is a \textbf{bag} of $T$ step \textbf{instances} with unobserved step validities $y_t \in \{0,1\}$ and observed bag label $y \in \{0,1\}$.
+  \end{itemize}
+
+  \vspace{0.4em}
+  \begin{block}{Core Assumption (Standard MIL / Weakest-Link Principle)}
+    A trajectory succeeds \textbf{if and only if every step is valid}, and fails \textbf{if and only if at least one step is erroneous}:
+    \vspace{-0.2em}
+    \[
+      y = 1 \iff \forall t\in\{1,\dots,T\},\; y_t = 1
+      \qquad\Longleftrightarrow\qquad
+      y = 0 \iff \exists t\in\{1,\dots,T\},\; y_t = 0.
+    \]
+  \end{block}
+  \slidefoot{Standard MIL formulation: Dietterich, Lathrop, \& Lozano-P\'erez, \emph{Solving the Multiple Instance Problem with Axis-Parallel Rectangles} (AIJ 1997).}
+\end{frame}
+
+% =====================================================================
+% Slide 2: Training and Inference Algorithms (stacked, 1 function/line)
+% =====================================================================
+\begin{frame}{Soft-Min MIL: Training and Inference Algorithms}
+  \scriptsize
+  \renewcommand{\arraystretch}{1.16}
+  \setlength{\tabcolsep}{3.5pt}
+  \setlength{\aboverulesep}{2pt}
+  \setlength{\belowrulesep}{2pt}
+
+  % --- Algorithm 1: Training ---
+  \begin{tabular}{@{}r@{\hspace{5pt}}p{0.94\textwidth}@{}}
+    \toprule
+    \multicolumn{2}{@{}l}{\textbf{\textcolor{secblue}{Algorithm 1: Soft-Min MIL Training}}} \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{Input:} Trajectories $\mathcal{D}=\{(x_i,\tau_i,y_i)\}_{i=1}^{N}$ ($y_i{\in}\{0,1\}$); backbone $f_\theta$, head $(w,b)$, $\kappa{=}1$.} \\
+    \textcolor{muted}{1:} & \textbf{for} each mini-batch $\mathcal{B} \subset \mathcal{D}$ \textbf{do} \\
+    \textcolor{muted}{2:} & \quad \textbf{for} each trajectory $(x, \tau, y) \in \mathcal{B}$ \textbf{do} \\
+    \textcolor{muted}{3:} & \quad\quad Extract end-of-step hidden states: $\{h_{t,\text{end}}\}_{t=1}^{T} \gets f_\theta(x, \tau)$ \\
+    \textcolor{muted}{4:} & \quad\quad Compute step validity logits: $z_t \gets w^\top \mathrm{LayerNorm}(h_{t,\text{end}}) + b$ \hfill ($t=1,\dots,T$) \\
+    \rowcolor{alghi}
+    \textcolor{secblue}{\textbf{5:}} & \quad\quad \textbf{\textcolor{secblue}{Pool bag score via soft-min:}} \textcolor{secblue}{$\Smin(z) \gets -\frac{1}{\kappa}\log\!\left(\frac{1}{T}\sum_{t=1}^{T} e^{-\kappa z_t}\right)$} \\
+    \textcolor{muted}{6:} & \quad\quad Predict trajectory pass probability: $\hat{P} \gets \sigma\bigl(\Smin(z)\bigr)$ \\
+    \textcolor{muted}{7:} & \quad Compute bag-level BCE loss: $\mathcal{L} \gets -\frac{1}{|\mathcal{B}|}\sum_{(x,\tau,y)\in\mathcal{B}} \bigl[y\log \hat{P} + (1{-}y)\log(1{-}\hat{P})\bigr]$ \\
+    \textcolor{muted}{8:} & \quad Update $(\theta, w, b)$ with AdamW on $\nabla \mathcal{L}$ \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.55em}
+
+  % --- Algorithm 2: Inference ---
+  \begin{tabular}{@{}r@{\hspace{5pt}}p{0.94\textwidth}@{}}
+    \toprule
+    \multicolumn{2}{@{}l}{\textbf{\textcolor{secblue}{Algorithm 2: Probability-Drop Inference}}} \\
+    \midrule
+    \multicolumn{2}{@{}l}{\textbf{Input:} Failed trajectory $(x, \tau)$ with $T$ steps; trained $(f_\theta, w, b)$.} \\
+    \textcolor{muted}{1:} & Extract end-of-step hidden states: $\{h_{t,\text{end}}\}_{t=1}^{T} \gets f_\theta(x, \tau)$ \\
+    \textcolor{muted}{2:} & Compute step validity logits: $z_t \gets w^\top \mathrm{LayerNorm}(h_{t,\text{end}}) + b$ \hfill ($t=1,\dots,T$) \\
+    \textcolor{muted}{3:} & Convert logits to step validity probabilities: $p_t \gets \sigma(z_t)$ \hfill ($t=1,\dots,T$) \\
+    \textcolor{muted}{4:} & Compute step-to-step probability drops: $r_t^{\mathrm{drop}} \gets p_{t-1} - p_t$ \hfill ($t=1,\dots,T;\; p_0{=}1$) \\
+    \textcolor{muted}{5:} & \textbf{return} predicted earliest error: $\hat{t} \gets \arg\max_{t\in\{1,\dots,T\}} r_t^{\mathrm{drop}}$ \\
+    \bottomrule
+  \end{tabular}
+  \slidefoot{Soft-min / normalized LSE MIL pooling: Ramon \& De Raedt (ICML-W 2000); Pinheiro \& Collobert (CVPR 2015).}
+\end{frame}
+
+% =====================================================================
+% Slide 3: Worked Example from Trained Soft-Min MIL
+% =====================================================================
+\begin{frame}{Example from Trained Soft-Min MIL (ProcessBench \texttt{math-490})}
+  \begin{block}{\small Problem}
+    \footnotesize ``The sum of four consecutive positive even integers is a perfect square. What is the least possible sum?'' \hfill \mbox{\textcolor{muted}{(True answer: $36$)}}
+  \end{block}
+
+  \vspace{0.7em}
+  \centering
+  \footnotesize
+  \renewcommand{\arraystretch}{1.35}
+  \setlength{\tabcolsep}{4.2pt}
+  \begin{tabular}{@{}cp{0.58\textwidth}rrrr@{}}
+    \toprule
+    Step & Reasoning step (abbreviated) & $z_t$ & $p_t{=}\sigma(z_t)$ & $-z_t$ & $p_{t-1}{-}p_t$ \\
+    \midrule
+    1 & Let integers be $x,\, x{+}2,\, x{+}4,\, x{+}6$; their sum is $4x{+}12$. \textcolor{muted}{\emph{(valid)}} & $+2.70$ & $0.937$ & $-2.70$ & $+0.063$ \\
+    \rowcolor{okrow}
+    \textbf{2} & $4x=(y{-}2)(y{+}2){-}8$, so $y{-}2,\, y{+}2$ are div.\ by $4$. \mbox{\textbf{(true $t^\star$)}} & $-2.93$ & $0.051$ & $+2.93$ & \yes{$+0.886$} \\
+    3 & Smallest $y$ are $6,10$; for $y{=}6$, $4x{=}20 \Rightarrow x{=}5$ (odd). \textcolor{muted}{\emph{(cascade)}} & $-4.95$ & $0.007$ & $+4.95$ & $+0.044$ \\
+    4 & For $y{=}10$, $x{=}16$; integers $16,18,20,22$ sum to $76$. \textcolor{muted}{\emph{(not a square)}} & $-7.15$ & $0.001$ & $+7.15$ & $+0.006$ \\
+    5 & The final answer is $\boxed{76}$. & $-7.21$ & $0.001$ & \no{$+7.21$} & $+0.000$ \\
+    \bottomrule
+  \end{tabular}
+  \slidefoot{ProcessBench: Zheng et al., \emph{ProcessBench: Identifying Process Errors in Mathematical Reasoning} (ACL 2025).}
+\end{frame}
+
+% =====================================================================
+% Slide 4: Datasets
+% =====================================================================
+\begin{frame}{Datasets and Controlled Setup}
+  \centering
+  \footnotesize
+  \renewcommand{\arraystretch}{1.34}
+  \setlength{\tabcolsep}{6.0pt}
+  \begin{tabular}{@{}llrrrr@{}}
+    \toprule
+    Dataset & Split (Role) & Traces & Pass / Fail & Eval Fails & Steps (Med/Mean) \\
+    \midrule
+    ActPRM & Train (outcomes only) & 10{,}000 & 5{,}000 / 5{,}000 & -- & 8 / 9.0 \\
+    ActPRM & Validation (outcomes only) & 2{,}384 & 1{,}095 / 1{,}289 & -- & 8 / 8.7 \\
+    \midrule
+    ActPRM & Test (in-domain) & 4{,}000 & 1{,}516 / 2{,}484 & 1{,}722 & 8 / 9.0 \\
+    PRM800K & Test (OOD, human labels) & 2{,}595 & 582 / 2{,}013 & 2{,}013 & 11 / 12.7 \\
+    ProcessBench & Test (OOD, human labels) & 3{,}400 & 1{,}179 / 2{,}221 & 2{,}221 & 7 / 7.6 \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{1.2em}
+  \raggedright\footnotesize\textcolor{muted}{%
+    Backbone: \texttt{Qwen/Qwen3.5-9B} + LoRA ($r{=}16,\;\alpha{=}32$), 1.0 epoch (312 steps). Metrics on failed traces: \textbf{Step@1} and within-trace \textbf{AUROC}.
+  }
+  \slidefoot{ActPRM: Duan et al.\ (2025, arXiv:2504.10559). PRM800K: Lightman et al.\ (ICLR 2024). ProcessBench: Zheng et al.\ (ACL 2025).}
+\end{frame}
+
+% =====================================================================
+% Slide 5: Main Results (Table 3)
+% =====================================================================
+\begin{frame}{Main Results: Comparison with Baselines}
+  \centering
+  \scriptsize
+  \renewcommand{\arraystretch}{1.24}
+  \setlength{\tabcolsep}{4.2pt}
+  \begin{tabular}{@{}llccc@{}}
+    \toprule
+    Method & Supervision & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) \\
+    & & Step@1 / AUROC & Step@1 / AUROC & Step@1 / AUROC \\
+    \midrule
+    \multicolumn{5}{@{}l}{\emph{\textcolor{muted}{Zero-shot prompting baselines (frozen Qwen3.5-9B)}}} \\
+    Direct Prompting & None (0-shot) & 0.523 / 0.835 & 0.431 / 0.818 & 0.618 / 0.873 \\
+    Reasoning Prompting (4k tokens) & None ($\approx 400\times$ compute) & 0.593 / 0.842 & 0.608 / 0.871 & 0.607 / 0.870 \\
+    \midrule
+    \multicolumn{5}{@{}l}{\emph{\textcolor{muted}{Outcome-only and pass-only trained baselines (10k traces, Qwen3.5-9B)}}} \\
+    OAT (3-seed mean) & Pass only ($10\mathrm{k}$) & 0.106 / 0.486 & 0.034 / 0.455 & 0.178 / 0.550 \\
+    Implicit PRM (CE) & Outcomes ($10\mathrm{k}$) & 0.412 / 0.749 & 0.294 / 0.729 & 0.394 / 0.743 \\
+    Implicit PRM (DPO) & Outcomes ($10\mathrm{k}$) & 0.427 / 0.793 & 0.312 / 0.753 & 0.368 / 0.739 \\
+    \midrule
+    \multicolumn{5}{@{}l}{\emph{\textcolor{muted}{Ours: Soft-Min MIL (10k traces, single BCE loss, \texttt{prob\_drop} readout)}}} \\
+    \rowcolor{hirow}
+    \textbf{Soft-Min MIL} & \textbf{Outcomes ($10\mathrm{k}$)} & \textbf{0.557} / \textbf{0.823} & \textbf{0.518} / \textbf{0.835} & \textbf{0.686} / \textbf{0.893} \\
+    \midrule
+    \multicolumn{5}{@{}l}{\emph{\textcolor{muted}{Step-labeled supervised upper bound (matched architecture, 10k failed traces)}}} \\
+    Step-Supervised Oracle$^\star$ & Step labels ($10\mathrm{k}$) & 0.618 / 0.891 & 0.577 / 0.875 & 0.714 / 0.922 \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.45em}
+  \raggedright\scriptsize\textcolor{muted}{%
+    $^\star$Trained via per-step BCE ($y_{t^\star}{=}0$, $y_{t\neq t^\star}{=}1$) and scored by $-z_t$ (\texttt{prob\_drop} Step@1: $0.607 / 0.557 / 0.723$).
+  }
+  \slidefoot{OAT: Yeh et al.\ (NeurIPS 2026, arXiv:2607.12747). Implicit PRM: Yuan et al., \emph{Free Process Rewards without Process Labels} (ICML 2025).}
+\end{frame}
+
+% =====================================================================
+% Slide 6: Ablation on MIL Formulation & Test-Time Readout (Table 5)
+% =====================================================================
+\begin{frame}{Ablation: MIL Formulation $\times$ Test-Time Readout}
+  \centering
+  \scriptsize
+  \renewcommand{\arraystretch}{1.24}
+  \setlength{\tabcolsep}{1.8pt}
+  \begin{tabular}{@{}lllcccc@{}}
+    \toprule
+    Aggregator & Pooled bag & Readout & Val Bag & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) \\
+    & & & AUROC & Step@1 / AUROC & Step@1 / AUROC & Step@1 / AUROC \\
+    \midrule
+    Mean
+      & $\frac{1}{T}\sum_{t} z_t$
+      & Neg.\ ($-z_t$) & 0.935 & 0.278 / 0.706 & 0.210 / 0.681 & 0.249 / 0.673 \\
+      & & Drop ($p_{t-1}{-}p_t$) & & 0.252 / 0.710 & 0.101 / 0.720 & 0.273 / 0.761 \\
+    \midrule
+    Hard-Min
+      & $\min_{t} z_t$
+      & Neg.\ ($-z_t$) & 0.944 & 0.078 / 0.634 & 0.028 / 0.583 & 0.041 / 0.562 \\
+      & & Drop ($p_{t-1}{-}p_t$) & & 0.236 / 0.698 & 0.206 / 0.715 & 0.273 / 0.730 \\
+    \midrule
+    ABMIL
+      & $w_c^\top\!\sum_{t} a_t h_t {+} b$
+      & Attn.\ ($a_t$) & \textbf{0.949} & 0.173 / 0.666 & 0.093 / 0.615 & 0.103 / 0.588 \\
+      & & Neg.\ ($-z_t$) & & 0.301 / 0.716 & 0.151 / 0.659 & 0.226 / 0.661 \\
+      & & Drop ($p_{t-1}{-}p_t$) & & 0.515 / 0.787 & 0.312 / 0.755 & 0.598 / 0.854 \\
+    \midrule
+    \textbf{Soft-Min ($\kappa{=}1$)}
+      & $-\frac{1}{\kappa}\log\!\bigl(\frac{1}{T}\sum_{t} e^{-\kappa z_t}\bigr)$
+      & Neg.\ ($-z_t$) & 0.945 & 0.270 / 0.704 & 0.200 / 0.656 & 0.201 / 0.638 \\
+      \rowcolor{hirow}
+      & & \textbf{Drop ($p_{t-1}{-}p_t$)} & & \textbf{0.557} / \textbf{0.823} & \textbf{0.518} / \textbf{0.835} & \textbf{0.686} / \textbf{0.893} \\
+    \midrule
+    Oracle (ref.)
+      & \emph{Per-step BCE}
+      & Neg.\ ($-z_t$) & -- & 0.618 / 0.891 & 0.577 / 0.875 & 0.714 / 0.922 \\
+      & & Drop ($p_{t-1}{-}p_t$) & & 0.607 / 0.835 & 0.557 / 0.834 & 0.723 / 0.889 \\
+    \bottomrule
+  \end{tabular}
+  \slidefoot{ABMIL: Ilse, Tomczak, \& Welling, \emph{Attention-Based Deep Multiple Instance Learning} (ICML 2018). Soft-Min MIL: Ramon \& De Raedt (2000); Pinheiro \& Collobert (CVPR 2015).}
+\end{frame}
+
+% =====================================================================
+% Slide 7: Zero-Shot Transfer to Multi-Agent Trajectories
+% =====================================================================
+\begin{frame}{Zero-Shot Transfer: Multi-Agent Failure Attribution}
+  \centering
+  \scriptsize
+  \renewcommand{\arraystretch}{1.34}
+  \setlength{\tabcolsep}{2.6pt}
+  \begin{tabular}{@{}llcccc@{}}
+    \toprule
+    Model & Readout & Who\&When HC ($58$) & TE-M1 ($90$) & MP-Bench maj$\ge 2$ ($88$) & MP-Bench union ($100$) \\
+    & & Top-1 / 3 / 5 & Top-1 / 3 / 5 & Top-1 / 3 / 5 & Top-1 / 3 / 5 \\
+    \midrule
+    \emph{Random} & \emph{Uniform} & 0.046 / 0.138 / 0.217 & 0.050 / 0.151 / 0.252 & 0.198 / 0.471 / 0.641 & 0.451 / 0.762 / 0.881 \\
+    \midrule
+    Soft-Min MIL
+      & \texttt{prob\_drop} & \textbf{0.052} / \textbf{0.138} / 0.190 & 0.067 / 0.244 / 0.378 & 0.136 / 0.489 / 0.625 & 0.330 / 0.760 / 0.840 \\
+      \rowcolor{hirow}
+      & $-z_t$ & \textbf{0.052} / 0.121 / \textbf{0.207} & \textbf{0.189} / \textbf{0.333} / \textbf{0.444} & \textbf{0.352} / \textbf{0.545} / \textbf{0.693} & \textbf{0.580} / \textbf{0.790} / \textbf{0.900} \\
+    \bottomrule
+  \end{tabular}
+
+  \vspace{0.95em}
+  \raggedright\footnotesize
+  \begin{itemize}\setlength{\itemsep}{6pt}
+    \item \textbf{Zero-shot strong out of the box:} Evaluated directly from math CoT with zero agentic training, Soft-Min MIL ($-z_t$) beats uniform chance by \textbf{3.8$\times$} on TE-M1 Top-1 (\textbf{0.189} vs.\ 0.050; \textbf{0.444} Top-5), \textbf{+15.4 pts} on MP-Bench maj$\ge 2$ (\textbf{0.352} vs.\ 0.198), and \textbf{+12.9 pts} on MP-Bench union (\textbf{0.580} vs.\ 0.451).
+  \end{itemize}
+  \slidefoot{Who\&When: Zhang et al.\ (ICML 2025, arXiv:2505.00212). TE-M1 (TraceElephant): Chen et al.\ (ACL 2026, arXiv:2604.22708). MP-Bench: In et al.\ (2026, arXiv:2603.25001).}
+\end{frame}
+
+% =====================================================================
+% Slide 8: Summary
+% =====================================================================
+\begin{frame}{Summary}
+  \small
+  \begin{itemize}\setlength{\itemsep}{9pt}
+    \item \textbf{Outcome-only Soft-Min MIL is competitive for failure attribution:}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Recovers \textbf{90--96\%} of the step-labeled oracle with zero step labels (\textbf{90.1\%} ActPRM, \textbf{89.8\%} PRM800K, \textbf{96.1\%} ProcessBench).
+        \item Outperforms \textbf{OAT} (+45--51 pts), \textbf{Implicit PRM} (+13--32 pts), \textbf{Direct Prompting} (+3.4--8.7 pts), and \textbf{4k-token Reasoning Prompting} (+7.9 pts on ProcessBench at $\approx 400\times$ lower compute).
+      \end{itemize}
+    \item \textbf{Downstream contamination and probability-drop inference:}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Identified downstream contamination under MIL training (as in the \texttt{math-490} example), where naive $-z_t$ scoring blames late symptoms instead of the earliest error.
+        \item Proposed parameter-free \textbf{probability drop} ($p_{t-1}-p_t$) to detect the first sharp drop in step validity, lifting Soft-Min MIL by \textbf{+28.7 / +31.8 / +48.5 pts} Step@1.
+      \end{itemize}
+    \item \textbf{Strong transferability to multi-agent failure attribution:}
+      \begin{itemize}\setlength{\itemsep}{3pt}
+        \item Trained purely on math CoT, Soft-Min MIL transfers zero-shot to multi-agent failure benchmarks (\textbf{3.8$\times$} random on TE-M1; \textbf{+15.4 pts} on MP-Bench maj$\ge 2$).
+      \end{itemize}
+  \end{itemize}
+  \slidefoot{Downstream contamination: Do et al., \emph{SOAP} (arXiv:2610.13105, 2026).}
+\end{frame}
+
+% =====================================================================
+% Slide 9: Next Steps
+% =====================================================================
+\begin{frame}{Next Steps}
+  \begin{itemize}\setlength{\itemsep}{14pt}
+    \item \textbf{Scale up to agentic trajectories:}
+      \begin{itemize}\setlength{\itemsep}{6pt}
+        \item Apply Soft-Min MIL to multi-step agentic trajectories (long horizons and heterogeneous actions).
+        \item Investigate failure modes of MIL when applied to agentic trajectories, e.g., why negative logit ($-z_t$) outperforms \texttt{prob\_drop}.
+      \end{itemize}
+  \end{itemize}
+\end{frame}
+
+\end{document}

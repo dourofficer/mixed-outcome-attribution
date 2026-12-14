@@ -1,0 +1,93 @@
+{
+  "stage": "stage1_pi_style",
+  "n_train": 10000,
+  "n_val_nll": 256,
+  "total_opt_steps": 313,
+  "global_grad_accum": 32,
+  "world_size": 4,
+  "lr": 0.0001,
+  "lora": {
+    "r": 16,
+    "alpha": 32,
+    "dropout": 0.05,
+    "target_modules": [
+      "q_proj",
+      "k_proj",
+      "v_proj",
+      "o_proj",
+      "in_proj_qkv",
+      "in_proj_z",
+      "in_proj_a",
+      "in_proj_b",
+      "out_proj",
+      "gate_proj",
+      "up_proj",
+      "down_proj"
+    ]
+  },
+  "best_step": 313,
+  "best_val_nll": 0.10592415349324738,
+  "base_val_nll": 0.1957784609054678,
+  "final_val_nll": 0.10592415349324738,
+  "n_lora_layers": 248,
+  "n_trainable_params": 43278336,
+  "elapsed_s": 4246.8723957538605,
+  "history": [
+    {
+      "step": 0,
+      "val_nll": 0.1957784609054678,
+      "train_loss": null,
+      "lr": 0.0,
+      "elapsed_s": 49.03032159805298
+    },
+    {
+      "step": 52,
+      "val_nll": 0.11425686889343793,
+      "train_loss": 0.16307104483712465,
+      "lr": 9.695112745801716e-05,
+      "elapsed_s": 763.8473036289215
+    },
+    {
+      "step": 104,
+      "val_nll": 0.1101874284216434,
+      "train_loss": 0.11371622991282493,
+      "lr": 8.2252435921195e-05,
+      "elapsed_s": 1455.9636828899384
+    },
+    {
+      "step": 156,
+      "val_nll": 0.10859708193641111,
+      "train_loss": 0.11772297334391624,
+      "lr": 5.951438278195624e-05,
+      "elapsed_s": 2139.7687089443207
+    },
+    {
+      "step": 208,
+      "val_nll": 0.10706741430004305,
+      "train_loss": 0.10783314215950668,
+      "lr": 3.544460444571798e-05,
+      "elapsed_s": 2842.0640959739685
+    },
+    {
+      "step": 260,
+      "val_nll": 0.10638209370482947,
+      "train_loss": 0.1176632959395647,
+      "lr": 1.7143591022596845e-05,
+      "elapsed_s": 3526.5047795772552
+    },
+    {
+      "step": 312,
+      "val_nll": 0.10593776607488273,
+      "train_loss": 0.14395455142948776,
+      "lr": 1.0010069621780418e-05,
+      "elapsed_s": 4215.309614181519
+    },
+    {
+      "step": 313,
+      "val_nll": 0.10592415349324738,
+      "train_loss": 0.1215660636080429,
+      "lr": 1.0002517475863824e-05,
+      "elapsed_s": 4243.700302124023
+    }
+  ]
+}

@@ -1,0 +1,39 @@
+# Campaign: generative two-LoRA Bayes-factor feasibility pilot on ActPRM
+
+**Campaign:** C004   **Opened:** 2026-12-08   **Nodes:** D005   **Launch:** auto   **Status:** closed 2026-12-09
+
+**Experiments folder:** `c004_lora_outcome_attribution` under `src/experiments/`, `scripts/experiments/` and `assets/experiments/`
+
+## Question
+
+Using strictly root-level binary pass/fail outcomes (zero step labels, zero teacher pseudo-labels), is the proposed DExperts-style generative two-LoRA Bayes-factor method (`gen_ab_sft`: SFT LoRA-A on passing traces, SFT LoRA-B on failing traces, score each step via $\ell_t = \log p_A(s_t \mid h_{t-1}) - \log p_B(s_t \mid h_{t-1})$) feasible for first-error localization on math CoT? Specifically, on ActPRM (`actprm_auto_outcome_k2_v1`), how does training on **pooled** traces (ignoring task identity) compare fairly against training on **mixed / within-task** traces ($\mathcal{I}_{\mathrm{mix}}$, paired pass/fail rollouts from the same tasks), and do the learned LoRAs transfer zero-shot OOD to PRM800K and ProcessBench?
+
+Hypothesis: By Bayes' rule, $\ell_t = \log(p_A(s_t \mid h_{t-1})/p_B(s_t \mid h_{t-1})) = \mathrm{logit}(V_t) - \mathrm{logit}(V_{t-1})$ yields an exact stepwise log-odds update without needing a discriminative reward head or reference-model RL objective. Because ActPRM `train_mc` has 12,000 $K=2$ tasks where 86.3% are all-pass (3,686) or all-fail (6,667) and only 13.7% (1,647 tasks; 3,294 traces) are mixed, comparing **Mixed** ($n=1{,}647$ pass / $1{,}647$ fail from the same tasks, $P_A(x)=P_B(x)$) against **Pooled (size-matched)** ($n=1{,}647$ pass / $1{,}647$ fail sampled regardless of task, $P_A(x) \ne P_B(x)$) and **Pooled (full)** ($n=9{,}019$ pass / $14{,}981$ fail, 7.3× more data) cleanly disentangles two effects: (1) whether same-task pairing removes task-difficulty confounding at fixed data/compute budget, and (2) whether 7.3× more unpaired data compensates for task-distribution mismatch.
+
+## Decision
+
+Establish whether the generative two-LoRA Bayes-factor method produces nontrivial step-level error localization on ActPRM test (and zero-shot OOD on PRM800K test and ProcessBench) and identify whether pooled or mixed/within-task training is stronger. All baseline comparisons (prompting, Implicit PRM / PRIME, RUDDER, step-label LoRA oracle) are intentionally deferred to a subsequent campaign once feasibility and data regime are established here.
+
+## Done condition
+
+All pilot experiments finished with locked evaluation tables (`first_error_step_v1`: `Step@1`, `Step@1±1`, `MRR`, `AUROC-1st`, `offset`, stratified by all / early / $\hat{p}{=}0$ vs. mixed) comparing `mixed_within_task`, `pooled_matched`, and `pooled_full` on ActPRM test (`n=1,722` labeled failures, `1,596` early), plus zero-shot OOD evaluation on PRM800K test (`n=2,013` human-labeled failures, `1,957` early) and ProcessBench (`processbench_v1`, all 4 subsets: GSM8K, MATH, OlympiadBench, Omni-MATH).
+
+## Kill bar
+
+None (confirmed by [RESEARCHER] on 2026-12-08).
+
+## Experiments
+
+| Experiment | Answers | After | Cards | Status |
+| ---------- | ------- | ----- | ----- | ------ |
+| `prep_processbench` | Normalize `Qwen/ProcessBench` (GSM8K, MATH, OlympiadBench, Omni-MATH) into frozen setup `setup/dataset/processbench_v1.yaml` with `first_error_step_v1` and official F1 evaluators | none | 0 (CPU) | done → worklogs/prep_processbench.md |
+| `gen_ab_sft_pilot` | ActPRM feasibility pilot for the generative two-LoRA Bayes-factor scorer (`Qwen3.5-9B` bf16 LoRA) comparing three arms under identical hyperparameters, formatting, and evaluation: (1) `mixed_within_task` (1,647 pass + 1,647 fail from the 1,647 mixed tasks in $\mathcal{I}_{\mathrm{mix}}$), (2) `pooled_matched` (1,647 pass + 1,647 fail sampled uniformly across `train_mc` regardless of task — exact data/compute match to Mixed), and (3) `pooled_full` (all 9,019 pass + 14,981 fail from `train_mc`, with matched gradient steps / val-NLL checkpointing); evaluated on ActPRM test, PRM800K test OOD, and ProcessBench OOD | `prep_processbench` | 2 | done → worklogs/gen_ab_sft_pilot.md |
+| `gen_ab_shared_contrastive` | Two-stage shared-style warmup + within-task contrastive follow-up on ActPRM: Stage 1 trains one shared $\pi_{\text{style}}$ LoRA on 10,000 balanced non-mixed `train_mc` traces (2,500 all-pass + 2,500 all-fail tasks, disjoint from $\mathcal{I}_{\mathrm{mix}}$); Stage 2 branches 4 arms from $\pi_{\text{style}}$ on the 1,647 $\mathcal{I}_{\mathrm{mix}}$ pairs: (1) `shared_gen_ab` (pure generative branching), (2) `shared_gedi_sum` (two-LoRA GeDi with additive trajectory pooling), (3) `shared_gedi_min` (two-LoRA GeDi with PURE soft-min step pooling), and (4) `shared_dpo_min` (single-LoRA Implicit PRM / DPO against frozen $\pi_{\text{style}}$ with soft-min pooling); evaluated on ActPRM test, PRM800K test OOD, and ProcessBench OOD | `gen_ab_sft_pilot` | 4 | done → worklogs/gen_ab_shared_contrastive.md |
+
+## Approach
+
+All three arms (`mixed_within_task`, `pooled_matched`, `pooled_full`) share one frozen backbone (`Qwen/Qwen3.5-9B`, bf16), identical LoRA rank/alpha/target modules, identical prompt/step formatting (loss masked on prompt tokens, standard causal LM NLL over solution steps only), and identical optimizer/schedule settings. Fair comparison controls: (a) `pooled_matched` matches `mixed_within_task` trace-for-trace (1,647 pass for LoRA-A, 1,647 fail for LoRA-B, identical step counts and gradient updates) to isolate same-task pairing ($P_A(x)=P_B(x)$) without sample-size confounding; (b) `pooled_full` tests the full-data pooled regime (9,019 pass, 14,981 fail) while matching gradient steps / selecting each LoRA's checkpoint strictly by its own held-out ActPRM `val` NLL (LoRA-A on `val` wins, LoRA-B on `val` losses; zero step labels) so neither LoRA overfits relative to the other and biases $\log p_A - \log p_B$. Primary readout is locked a priori as sigmoid probability drop $\hat{V}_{t-1} - \hat{V}_t$ from cumulative log-odds $\sum_{u \le t} \ell_u$ (zero-tuning prior logit 0). Logged strictly as diagnostics (no test-set readout selection): val-outcome temperature-calibrated probability drop, raw step log-ratio $-\ell_t$, length-normalized per-token ratio $-\bar{\ell}_t$, two-regime change-point, and single-adapter ablations (`-log p_A` alone and `-log p_B` alone, computed from the same forward passes at zero extra GPU cost) to verify that the A-vs-B contrast drives localization rather than plain perplexity.
+
+## Closing summary
+
+Closed on 2026-12-09 with [RESEARCHER] approval; Decision Node D005 ruled **`failed`**. Across 7 token-level generative log-ratio arms on `Qwen3.5-9B` bf16 LoRA (`gen_ab_sft_pilot`: `mixed_within_task`, `pooled_matched`, `pooled_full`; `gen_ab_shared_contrastive`: `shared_gen_ab`, `shared_gedi_sum`, `shared_gedi_min`, `shared_dpo_min`, plus `pi_style` sanity check), every diagnostic fix moved in the predicted direction—within-task $\mathcal{I}_{\mathrm{mix}}$ pairing beat pooled OOD transfer (`0.176` vs `0.036`/`0.120` PRM800K; `0.241` vs `0.200`/`0.226` ProcessBench), shared-style warmup cut LLR variance 3× and tripled ProcessBench Macro F1 (`0.048 → 0.147`), and PURE soft-min beat additive sum by +5.7 pts (`0.253 → 0.310`/`0.316`)—yet **no arm surpassed the zero-model `step_tok_lens` baseline across benchmarks** (`0.303` ActPRM / `0.202` PRM800K / `0.298` ProcessBench) or approached C003's frozen-embedding champion (`0.429` ActPRM / `0.398` PRM800K), and all three contrastive token-ratio arms suffered severe asymmetric OOD likelihood drift (`PRM800K 0.113–0.139`, `ProcessBench Macro F1 0.000–0.005`). Reusable assets carried forward: frozen ProcessBench setup (`setup/dataset/processbench_v1.yaml`), `Qwen3.5-9B` multi-adapter LoRA setup (`setup/model/qwen35_9b_lora_v1.yaml`), and `src/utils/processbench_eval.py`.

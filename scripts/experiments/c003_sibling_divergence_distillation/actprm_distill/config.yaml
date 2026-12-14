@@ -1,0 +1,15 @@
+setup:
+  dataset: actprm_auto_outcome_k2_v1
+  model: qwen3_8b_frozen_v1
+  metric:
+    - first_error_step_val_v1
+    - first_error_step_v1
+params:
+  embedding: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_L27.npz
+  comparator_dir: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator
+  epochs: 40
+  test_seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  test_recipes:
+    - {arch: StepMLP, conf_weight: false}
+    - {arch: StepBiTransformer, conf_weight: false}
+    - {arch: StepBiTransformer, conf_weight: true}

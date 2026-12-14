@@ -1,0 +1,140 @@
+setup:
+  dataset:
+  - id: prm800k_auto_outcome_1500x8_v1
+    sha256: ebda818e0266c845b7365a066636cd91c4f05f851625cab0ff7dc7320c8f9dd7
+    content:
+      name: PRM800K, 1,500 training tasks x up to 8 solutions, automatic outcome
+      source: data/lrm_traces/normalized/prm800k/data.jsonl
+      outcome: metadata.pre_generated_answer matched to metadata.gold_answer (LaTeX
+        normalisation, then sympy)
+      step_labels: human first_error_step
+      filter:
+        min_steps: 3
+        max_steps: 40
+        max_chars: 12000
+      seed: 20261203
+      splits:
+        train_mc:
+          tasks: 1500
+          max_k: 8
+        val:
+          tasks: 300
+          max_k: 8
+        test: official test split, every trace that passes the filter
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+      counts:
+        train_traces: 8301
+        train_pass: 804
+        train_mixed_tasks: 760
+        val_traces: 1637
+        test_traces: 2595
+        test_failed_with_label: 2013
+        test_failed_early: 1957
+  - id: processbench_v1
+    sha256: 08373099a0d6a6e20d7d05dd910859ef7c8c746bd87598490a37d13c616b237e
+    content:
+      name: ProcessBench zero-shot OOD math CoT benchmark (4 subsets)
+      hf_dataset: Qwen/ProcessBench
+      subsets:
+      - gsm8k
+      - math
+      - olympiadbench
+      - omnimath
+      splits_file: assets/experiments/c004_lora_outcome_attribution/prep_processbench/processbench_test.jsonl
+      label_semantics: first_error_step (0-indexed; -1 means all steps correct)
+  - id: actprm_auto_outcome_k2_v1
+    sha256: bb452b56f1367727160d10cdc917b69ada0db71d1d5919654de160ce1d2ae2ee
+    content:
+      name: ActPRM, 12,000 train + 3,000 val + 2,000 test K=2 tasks, automatic outcome
+      source: data/lrm_traces/normalized/actprm/data.jsonl
+      outcome: boxed final answer extracted from last 2 steps matched to metadata.gold_answer
+        (LaTeX norm + sympy)
+      step_labels: first_error_step (automatic, first-error-only; evaluation only)
+      filter:
+        min_steps: 3
+        max_steps: 30
+        max_chars: 12000
+        exact_k: 2
+      seed: 20261206
+      splits:
+        train_mc:
+          tasks: 12000
+          k: 2
+        val:
+          tasks: 3000
+          k: 2
+        test:
+          tasks: 2000
+          k: 2
+      splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+  model:
+    id: qwen35_9b_lora_v1
+    sha256: 1aa83d501d1386cec1b9ad237b35c73273fa3f16792bf3b2ee15d168279b5d9b
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA (hybrid linear_attn + self_attn + MLP)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 4096
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+  metric:
+    id: first_error_step_v1
+    sha256: a42e3716c539f9b6a5fe7c8300de194a21dfefbecf15e4cb43d49d067d74808f
+    content:
+      name: first-error localisation, all and early failed traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed test trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+params:
+  seed: 20261209
+  lr_lora: 5.0e-05
+  lr_head: 0.0005
+  init_bias: 2.2
+  weight_decay: 0.01
+  warmup_ratio: 0.08
+  max_grad_norm: 1.0
+  grad_accum_traces: 32
+  grad_accum_pairs: 8
+  val_monitor_cap: 1600
+  num_evals_per_epoch: 6
+  lambda_pair: 0.5
+  softmin_kappa: 1.0
+  pair_beta: 1.0
+  div_tau_lo: 0.75
+  div_tau_hi: 0.9
+  div_window: 1
+  div_gamma: 1.5
+  div_match_anchor_weight: 0.25
+  smoke_train_traces: 16
+  smoke_train_pairs: 8
+  smoke_val_traces: 8
+  smoke_eval_traces: 16
+  smoke_grad_accum_traces: 8
+  smoke_grad_accum_pairs: 4
+  smoke_opt_steps: 2

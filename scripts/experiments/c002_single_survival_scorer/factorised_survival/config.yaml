@@ -1,0 +1,16 @@
+# The factorised survival and progress model, with the two scorers of C001 retrained beside it, scored on validation.
+setup:
+  dataset: [versaprm_rollouts_1000x8_v1, prm800k_auto_outcome_1500x8_v1]
+  model: qwen3_8b_frozen_v1
+  metric: first_error_step_val_v1
+params:
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  smoke_embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/smoke/smoke_L27.npz
+  seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+  epochs: 35                                   # maximum; early stopping with patience 7 on the validation outcome loss
+  gammas: [0.0, 0.02, 0.05, 0.1, 0.2, 0.5]     # the grid of ps_fixes; at 0 only the terminal survival likelihood is trained
+  pairs: [none, terminal]                      # within-task pair loss: off, on the terminal survival
+  pair_w: 0.5

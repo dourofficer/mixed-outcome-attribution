@@ -1,0 +1,12 @@
+# ActPRM extra K=1 tasks for fair fixed-budget 24,000-rollout comparison (24k x 1 vs 12k x 2).
+# Strictly task-disjoint from actprm_auto_outcome_k2_v1 (train_mc 12k, val 3k, test 2k).
+name: ActPRM, 12,000 extra disjoint K=1 train tasks for 24k x 1 fixed rollout budget
+source: data/lrm_traces/normalized/actprm/data.jsonl
+exclude_splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+outcome: boxed final answer extracted from last 2 steps matched to metadata.gold_answer (LaTeX norm + sympy)
+step_labels: none used (strictly automatic binary outcomes; only failed traces embedded for k1_single distillation)
+filter: {min_steps: 3, max_steps: 30, max_chars: 12000, exact_k: 2}
+seed: 20261207
+extra_train_tasks: 12000
+k: 1
+splits_file: assets/experiments/c003_sibling_divergence_distillation/fixed_budget_distill/actprm_k1_extra_fails.jsonl

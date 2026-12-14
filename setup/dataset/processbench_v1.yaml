@@ -1,0 +1,8 @@
+# ProcessBench (Qwen/ProcessBench): 3,400 math CoT solutions across GSM8K, MATH, OlympiadBench, Omni-MATH.
+# Strictly zero-shot OOD evaluation only (never used for training or threshold tuning).
+# Frozen once used by C004. To change anything, copy to _v2.
+name: ProcessBench zero-shot OOD math CoT benchmark (4 subsets)
+hf_dataset: Qwen/ProcessBench
+subsets: [gsm8k, math, olympiadbench, omnimath]
+splits_file: assets/experiments/c004_lora_outcome_attribution/prep_processbench/processbench_test.jsonl
+label_semantics: first_error_step (0-indexed; -1 means all steps correct)

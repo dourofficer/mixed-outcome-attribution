@@ -1,0 +1,129 @@
+setup:
+  dataset:
+    id: actprm_auto_outcome_k2_v1
+    sha256: bb452b56f1367727160d10cdc917b69ada0db71d1d5919654de160ce1d2ae2ee
+    content:
+      name: ActPRM, 12,000 train + 3,000 val + 2,000 test K=2 tasks, automatic outcome
+      source: data/lrm_traces/normalized/actprm/data.jsonl
+      outcome: boxed final answer extracted from last 2 steps matched to metadata.gold_answer
+        (LaTeX norm + sympy)
+      step_labels: first_error_step (automatic, first-error-only; evaluation only)
+      filter:
+        min_steps: 3
+        max_steps: 30
+        max_chars: 12000
+        exact_k: 2
+      seed: 20261206
+      splits:
+        train_mc:
+          tasks: 12000
+          k: 2
+        val:
+          tasks: 3000
+          k: 2
+        test:
+          tasks: 2000
+          k: 2
+      splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+  model:
+    id: qwen3_8b_sibling_comparator_v1
+    sha256: a44413df022cbdf6874583d24865da5eac3314dbbdeb3ab6979e87e5cc4a7c90
+    content:
+      name: Qwen3-8B, single-trace vs same-task sibling comparator
+      path: /export/home3/thanhdo/hub/Qwen/Qwen3-8B
+      dtype: bf16
+      attn_implementation: flash_attention_2
+      trace_format: '"Problem:\n{prompt}\n\n", then "Step {k}:\n{step}\n\n" per step'
+      single_user_message: 'The following is a problem and a step-by-step solution.
+        The solution contains at least one error.
+
+
+        {trace}Which step contains the first error? Answer with the number of the
+        earliest incorrect step, in the form "Step k."'
+      sibling_user_message: 'The following is a problem, a verified correct reference
+        solution, and an incorrect attempt to diagnose.
+
+
+        Problem:
+
+        {prompt}
+
+
+        Reference Solution (verified correct):
+
+        {ref_steps}
+
+        Incorrect Attempt (contains at least one error):
+
+        {fail_steps}Compare the Incorrect Attempt against the Reference Solution (note
+        that a different valid method is acceptable until an actual error occurs).
+        Which step of the Incorrect Attempt contains its first error? Answer with
+        the number of the earliest incorrect step in the Incorrect Attempt, in the
+        form "Step k."'
+      chat_template: the tokenizer's own, one user message, generation prompt added
+      modes:
+        direct:
+          enable_thinking: false
+          answer_prefix: Step
+          candidate: ' {k}'
+        reasoning:
+          enable_thinking: true
+          max_new_tokens: 2048
+          sampling:
+            do_sample: true
+            temperature: 0.6
+            top_p: 0.95
+            top_k: 20
+            seed: 0
+          forced_answer: '
+
+            </think>
+
+
+            Step'
+          candidate: ' {k}'
+  metric:
+  - id: first_error_step_val_v1
+    sha256: 08088a8590f25dc2c2b586ed036cb9601ee251ca699fa9d98e57285a1707552e
+    content:
+      name: first-error localisation on the validation split, all and early failed
+        traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed validation trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+  - id: first_error_step_v1
+    sha256: a42e3716c539f9b6a5fe7c8300de194a21dfefbecf15e4cb43d49d067d74808f
+    content:
+      name: first-error localisation, all and early failed traces
+      prediction: argmax of the step scores
+      metrics:
+        step1: predicted step equals the first error step
+        step1_pm1: predicted step within one step of it
+        mrr: reciprocal rank of the first error step, ties averaged
+        auroc_1st: per-trace AUROC of the first error step against the other steps,
+          ties averaged, mean over traces
+        auroc_all: per-trace AUROC of every labelled error step against the unlabelled
+          steps
+        offset: mean of predicted minus true step; positive is late
+      strata:
+        all: every failed test trace with a step label
+        early: those whose first error is before the last step (t* < T)
+      seeds: mean and population standard deviation over the seeds of a run
+params:
+  embedding: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_L27.npz
+  reasoning_traces: 120
+  reasoning_batch: 8
+  seed: 20261206
+  smoke_reasoning_traces: 4
+  smoke_max_new_tokens: 128

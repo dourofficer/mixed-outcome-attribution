@@ -1,0 +1,16 @@
+setup:
+  dataset:
+    id: processbench_v1
+    sha256: 08373099a0d6a6e20d7d05dd910859ef7c8c746bd87598490a37d13c616b237e
+    content:
+      name: ProcessBench zero-shot OOD math CoT benchmark (4 subsets)
+      hf_dataset: Qwen/ProcessBench
+      subsets:
+      - gsm8k
+      - math
+      - olympiadbench
+      - omnimath
+      splits_file: assets/experiments/c004_lora_outcome_attribution/prep_processbench/processbench_test.jsonl
+      label_semantics: first_error_step (0-indexed; -1 means all steps correct)
+params:
+  smoke_per_subset: 16

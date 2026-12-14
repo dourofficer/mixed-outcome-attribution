@@ -1,0 +1,14 @@
+# Does each survival model put its hazard on a planted error step? Synthetic traces, CPU.
+setup:
+  dataset: synthetic_planted_errors_v1
+  metric: first_error_step_v1            # on the synthetic test split, against the planted step
+params:
+  seeds: [0, 1, 2, 3, 4]                 # each seed draws its own data and initialisation
+  epochs: 35
+  n_jobs: 20
+  models:                                # outcome-only scorers; the step-label upper bound is always added
+    terminal: {factorised: false, gamma: 0.0, use_prior: false, lam_sparse: 0.05}
+    prefix: {factorised: false, gamma: 0.5, use_prior: true}
+    factorised_old: {factorised: true, gamma: 0.5, use_prior: true}
+    factorised_v2_g0.5: {factorised: true, gamma: 0.5, use_prior: true, anchor_prompt: true, balance_outcomes: true, lam_sparse: 0.05}
+    factorised_v2_g1: {factorised: true, gamma: 1.0, use_prior: true, anchor_prompt: true, balance_outcomes: true, lam_sparse: 0.05}

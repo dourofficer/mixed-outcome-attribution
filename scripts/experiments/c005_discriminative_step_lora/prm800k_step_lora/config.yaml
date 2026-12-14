@@ -1,0 +1,41 @@
+setup:
+  dataset:
+    - prm800k_auto_outcome_1500x8_v1
+    - processbench_v1
+    - actprm_auto_outcome_k2_v1
+  model: qwen35_9b_lora_v1
+  metric: first_error_step_v1
+params:
+  seed: 20261209
+  epochs: 2
+  lr_lora: 5.0e-5
+  lr_head: 5.0e-4
+  init_bias: 2.2
+  weight_decay: 0.01
+  warmup_ratio: 0.08
+  max_grad_norm: 1.0
+  grad_accum_traces: 32
+  grad_accum_pairs: 16
+  eval_every: 43
+
+  # Arms 2-3: within-task PURE soft-min pairwise margin
+  lambda_pair: 0.5
+  softmin_kappa: 1.0
+  pair_beta: 1.0
+
+  # Arm 3: online stop-grad prompt-subtracted sibling divergence alignment
+  # Smoke on Qwen3.5-9B: q25=0.649, q50=0.686, q75=0.728, q90=0.781 (frac>=0.75: 18.2%)
+  div_tau_lo: 0.75
+  div_tau_hi: 0.90
+  div_window: 1
+  div_gamma: 1.5
+  div_match_anchor_weight: 0.25
+
+  # Smoke overrides
+  smoke_train_traces: 16
+  smoke_train_pairs: 8
+  smoke_val_traces: 8
+  smoke_eval_traces: 16
+  smoke_grad_accum_traces: 8
+  smoke_grad_accum_pairs: 4
+  smoke_opt_steps: 2

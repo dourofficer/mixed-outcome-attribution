@@ -1,0 +1,22 @@
+setup:
+  dataset:
+    - prm800k_auto_outcome_1500x8_v1
+    - processbench_v1
+    - actprm_auto_outcome_k2_v1
+    - actprm_clean_mixed_5k_v1
+  model: qwen35_9b_judge_v1
+  metric: first_error_step_v1
+params:
+  seed: 20261212
+  max_prompt_tokens: 4096
+  max_think_tokens: 4096
+  gen_batch_size: 32
+  temperature: 0.6
+  top_p: 0.95
+  top_k: 20
+  # 0 = full failed-trace coverage (846 actprm_clean + 878 actprm_extra + 2013 prm800k + 2221 pb = 5,958 traces)
+  max_traces_per_split: 0
+  # Smoke uses REAL 4096 cap on 16 traces/split so we measure true closure rate & throughput!
+  smoke_eval_traces: 16
+  smoke_think_tokens: 4096
+  smoke_batch_size: 8

@@ -1,0 +1,69 @@
+setup:
+  dataset:
+  - id: versaprm_rollouts_1000x8_v1
+    sha256: 3eed62f7911319c56f11dd34965abbe9fd7da8a00a4437c8d00729959fc5d50e
+    content:
+      name: VersaPRM, 1,000 training tasks x 8 rollouts
+      source: data/lrm_traces/normalized/versaprm/data.jsonl
+      outcome: metadata.final_answer_correct
+      step_labels: first_error_step, error_steps
+      filter:
+        min_steps: 3
+        max_steps: 30
+        max_chars: 12000
+      seed: 20261203
+      splits:
+        train_mc:
+          tasks: 1000
+          k: 8
+        train_k1_extra:
+          tasks: 3000
+          k: 1
+        val:
+          tasks: 250
+          k: 8
+        test:
+          tasks: 250
+          k: 8
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/versaprm_splits.jsonl
+      counts:
+        traces: 15000
+        train_mc_mixed_tasks: 548
+        test_failed_with_label: 942
+        test_failed_early: 670
+  - id: prm800k_auto_outcome_1500x8_v1
+    sha256: ebda818e0266c845b7365a066636cd91c4f05f851625cab0ff7dc7320c8f9dd7
+    content:
+      name: PRM800K, 1,500 training tasks x up to 8 solutions, automatic outcome
+      source: data/lrm_traces/normalized/prm800k/data.jsonl
+      outcome: metadata.pre_generated_answer matched to metadata.gold_answer (LaTeX
+        normalisation, then sympy)
+      step_labels: human first_error_step
+      filter:
+        min_steps: 3
+        max_steps: 40
+        max_chars: 12000
+      seed: 20261203
+      splits:
+        train_mc:
+          tasks: 1500
+          max_k: 8
+        val:
+          tasks: 300
+          max_k: 8
+        test: official test split, every trace that passes the filter
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+      counts:
+        train_traces: 8301
+        train_pass: 804
+        train_mixed_tasks: 760
+        val_traces: 1637
+        test_traces: 2595
+        test_failed_with_label: 2013
+        test_failed_early: 1957
+params:
+  smoke_tasks:
+    train: 16
+    extra: 16
+    val: 8
+    test: 8

@@ -1,0 +1,62 @@
+setup:
+  dataset:
+  - id: agentic_trajectories_v1_2_optA_v1
+    sha256: 577c5059df6c9abb9e42959f0db2f20da1e54570a8a1c24eea9fa4d6733b3004
+    content:
+      name: Agentic Trajectories v1.2 Option A (0% GAIA, 90% web/coding with capped
+        timeouts, 10% math keeping all 97 fails)
+      source: https://huggingface.co/datasets/nguyenthanhdo/trajectories-v1.2
+      outcome: binary task success (correct == True vs is_clean_fail == True; rollout
+        errors and judge parse failures removed)
+      step_labels: none (outcome-only training)
+      filter:
+        drop_sources:
+        - gaia
+        exclude_rollout_errors: true
+        require_judge_parse_ok: true
+        require_clean_fail: true
+        web_coding_sources:
+        - dabench
+        - dsqa
+        - frames
+        - taskcraft
+        - webwalkerqa
+        math_sources:
+        - math
+        max_web_timeout_fails: 115
+        math_target_ratio: 0.1
+        keep_all_math_fails: true
+        strip_termination_phrases: true
+      seed: 20261213
+      output_file: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/train_trajectories_optA.jsonl
+  - id: agentic_eval_benchmarks_v1
+    sha256: c3f22cc3b6b4c53eba704116a0dcab022233328ec0a1555d54c2967b26573940
+    content:
+      name: Agentic OOD Failure Attribution Benchmarks (Who&When HC, TraceElephant
+        M1 GAIA & AB, MP-Bench M1 GAIA)
+      source: ../failure-attribution-research/data/attribution
+      benchmarks:
+        who_and_when_hc:
+          path: who_and_when/Who&When/Hand-Crafted
+          n_expected: 58
+          label_type: single_step
+        traceelephant_m1_gaia:
+          path: traceelephant/extracted/data/magentic-runs-gaia
+          n_expected: 74
+          label_type: single_step
+        traceelephant_m1_ab:
+          path: traceelephant/extracted/data/magentic-runs-assistant-bench
+          n_expected: 16
+          label_type: single_step
+          note: excludes 1 run with mistake_step == "none"; parses "Step 36" -> 36
+        mp_bench_m1_gaia:
+          path: mp_bench
+          subset: MAST/traces/MagenticOne_GAIA
+          exclude_who_and_when_duplicates: true
+          n_expected_maj2: 88
+          n_expected_union: 100
+          label_type: multi_step_any_hit
+      output_dir: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/eval
+params:
+  raw_parquet: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/raw/trajectories_v1_2.parquet
+  attr_dir: data/attribution

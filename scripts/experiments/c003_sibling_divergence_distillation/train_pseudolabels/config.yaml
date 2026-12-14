@@ -1,0 +1,14 @@
+setup:
+  dataset:
+    - versaprm_rollouts_1000x8_v1
+    - prm800k_auto_outcome_1500x8_v1
+  model: qwen3_8b_sibling_comparator_v1
+params:
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  train_split: train_mc
+  mode: direct
+  max_siblings: 1
+  max_pair_chars: 14000
+  smoke_traces: 8

@@ -1,0 +1,8 @@
+# Frozen step embeddings of every trace in the two split files.
+setup:
+  dataset: [versaprm_rollouts_1000x8_v1, prm800k_auto_outcome_1500x8_v1]
+  model: qwen3_8b_frozen_v1
+params:
+  versaprm: {layer_fracs: [0.5, 0.75], max_batch: 16, prefix: versaprm_}
+  prm800k: {layer_fracs: [0.75], max_batch: 1, prefix: prm800k_}   # batch of 1: padding moved short LaTeX steps (cosine 0.980)
+  smoke_traces: 64

@@ -1,0 +1,393 @@
+% Multi-Instance Learning for Identifying Mathematical Reasoning Errors
+% Controlled Study Mini-Report (Concise Edition)
+% Build: ./build_mil.sh  (pdflatex twice; output mil_controlled_report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.5cm,top=1.15cm,bottom=1.3cm,footskip=0.65cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{framed}
+\usepackage{float}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.25em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{3pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.11}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{9pt plus 2pt minus 1pt}{3pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{6pt plus 2pt minus 1pt}{2pt}{\small\sffamily\bfseries\color{ink}}}
+\renewcommand\refname{\normalsize\sffamily\bfseries\color{secblue} References}
+\makeatother
+
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\Lmc}{\mathbf{L1}_{\mathrm{MC}}}
+\newcommand{\Smin}{S_{\min}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Multi-Instance Learning for Identifying Mathematical Reasoning Errors}\\[2pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 14 December 2026 \quad(\emph{Controlled Study on Outcome-Only Step-Level Failure Attribution}).}}
+
+\section{Problem Formulation}
+We study step-level \textbf{failure attribution} learned strictly from root-level trajectory outcomes ($\Lmc$). For each of $N$ training tasks $x_i$ with a verifiable final answer $a_i^\star$, we collect $K_i$ independent trajectories starting from Step~1:
+\[
+\mathcal{D}=\Bigl\{\bigl(x_i,\;\{(\tau_{i,k},\,y_{i,k})\}_{k=1}^{K_i}\bigr)\Bigr\}_{i=1}^{N},
+\qquad \tau_{i,k}=(s_1,\dots,s_{T_{i,k}}),
+\qquad y_{i,k}=\ind\bigl[\mathrm{ans}(\tau_{i,k})=a_i^\star\bigr]\in\{0,1\}.
+\]
+During training, validation, and model selection, the learner observes \emph{only} the trajectory text $(x_i,\tau_{i,k})$ and its scalar binary outcome $y_{i,k}\in\{0,1\}$---with no step-level annotations, no teacher pseudo-labels, no intermediate prefix resampling, and no gold-answer text $a_i^\star$.
+
+\textbf{Inference.} At test time, we are given a failed reasoning trajectory $(x,\tau)$ with $T$ steps (whose trajectory outcome $y=0$ is known) and an unobserved ground-truth earliest erroneous step $t^\star\in\{1,\dots,T\}$. A failure attributor maps $(x,\tau)$ in a single forward pass to a per-step attribution score $r_t\in\mathbb{R}$ for every step $t\in\{1,\dots,T\}$ and predicts the earliest erroneous step in a threshold-free manner:
+\[
+\hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t.
+\]
+
+\textbf{Research questions.} Our controlled study investigates two core questions:
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{RQ1:} Can a language model trained solely on binary trajectory outcomes perform accurate step-level failure attribution, and how does it compare against prompting, outcome-based, and step-supervised baselines?
+  \item \textbf{RQ2:} Can we exploit mixed-outcome tasks with paired passing and failing trajectories for the same problem to train stronger failure attributors than disjoint passing and failing tasks?
+\end{itemize}
+
+\section{Preliminaries: Multi-Instance Learning}
+In Multiple Instance Learning (MIL) \cite{dietterich1997mil,ilse2018abmil}, training data consist of labeled \emph{bags} $\{(\tau_n, y_n)\}_{n=1}^{M}$, where each bag $\tau_n = (s_1,\dots,s_{T_n})$ contains a variable number of instances whose binary labels $y_{n,t}\in\{0,1\}$ are unobserved during training. Under the \textbf{standard MIL assumption}, a bag belongs to the target (positive) class if and only if \emph{at least one} instance belongs to that class, and to the negative class if and only if \emph{every} instance is negative. Mapping target-positive to \emph{failure} ($y=0$) and negative to \emph{validity} ($y=1$) yields the exact logical equivalent for mathematical verification: a trajectory fails if and only if at least one step is erroneous, and succeeds if and only if every step is valid:
+\begin{equation}
+y_n = 0 \iff \exists t\in\{1,\dots,T_n\},\; y_{n,t} = 0,
+\qquad\text{equivalently}\qquad
+y_n = 1 \iff \forall t\in\{1,\dots,T_n\},\; y_{n,t} = 1.
+\label{eq:mil_def}
+\end{equation}
+Step-level failure attribution from binary trajectory outcomes casts directly into MIL: each reasoning trace $\tau=(s_1,\dots,s_T)$ is a bag of $T$ reasoning steps observed only through its bag-level outcome $y\in\{0,1\}$, and test-time failure attribution corresponds to instance-level localization inside a known failing bag ($y=0$).
+
+% --- Commented out per current focus ---
+% \textbf{How sequential reasoning traces violate standard MIL assumptions.} Standard MIL treats instances within a bag as unordered and conditionally independent. Mathematical reasoning chains systematically violate these assumptions in three ways:
+% \begin{enumerate}\setlength{\itemsep}{2pt}
+%   \item \textbf{Causal prefix dependence:} Whether step $s_t$ is mathematically valid depends on the problem statement $x$ and the entire preceding derivation $(s_1,\dots,s_{t-1})$, never on $s_t$ in isolation.
+%   \item \textbf{Downstream contamination (cascading errors and late-step shortcutting):} Following SOAP \cite{do2026soap}, once the decisive error occurs at $t^\star$, every subsequent step $t > t^\star$ operates on a corrupted reasoning state, causing naive per-step scorers ($-z_t$) to assign their strongest blame to conspicuous downstream symptoms rather than $t^\star$.
+%   \item \textbf{Length bias:} Longer trajectories contain more steps and accumulate more opportunities to fail; empirically, failing traces are systematically longer than passing traces, so length-sensitive MIL aggregators can conflate trace length with step quality.
+% \end{enumerate}
+
+\section{Method}
+We propose a \textbf{Soft-Min MIL} failure attributor trained strictly on trajectory outcomes and paired with a parameter-free \textbf{probability-drop inference readout}.
+
+\subsection{Soft-Min MIL Model}
+\textbf{Assumption (weakest-link principle).} We operate on the foundational property of mathematical proof verification: \emph{a valid derivation requires every step to hold, whereas a single invalid step breaks the entire proof} (Eq.~\ref{eq:mil_def}).
+
+\textbf{Causal step-validity encoder.} Because the validity of step $s_t$ depends on the problem $x$ and preceding derivation $(s_1,\dots,s_{t-1})$, we attach LoRA adapters to the causal decoder backbone of \texttt{Qwen3.5-9B} (removing its language-modeling head). In a single forward pass over $(x, s_1,\dots,s_T)$, causal self-attention encodes each prefix $(x, s_1,\dots,s_t)$ into an end-of-step hidden state $h_{t,\text{end}}\in\mathbb{R}^{4096}$ with zero future leakage. A linear \texttt{StepValueHead} maps each state to a scalar step-validity logit and probability:
+\begin{equation}
+z_t = w^\top\,\mathrm{LayerNorm}(h_{t,\text{end}}) + b \in \mathbb{R},
+\qquad p_t = \sigma(z_t)\in(0,1).
+\label{eq:head}
+\end{equation}
+
+\textbf{Mathematical model (soft-min MIL pooling).} Under the weakest-link assumption, the validity of a bag $\tau=(s_1,\dots,s_T)$ is governed by its \emph{weakest} step, $\min_{t\in\{1,\dots,T\}} z_t$. However, hard-min pooling ($\min_t z_t$) routes gradients through only a single step per trace and collapses onto late-step shortcuts (Section~\ref{sec:analysis}). We therefore adopt the \textbf{smooth minimum} from classical log-sum-exp MIL pooling \cite{ramon2000mil,pinheiro2015lse}:
+\begin{equation}
+\Smin(z;\kappa)
+= -\frac{1}{\kappa}\log\!\left(\frac{1}{T}\sum_{t=1}^{T} e^{-\kappa z_t}\right),
+\qquad
+\hat{P}(Y{=}1\mid x,\tau) = \sigma\!\bigl(\Smin(z;\kappa)\bigr),
+\label{eq:softmin}
+\end{equation}
+with inverse temperature $\kappa > 0$ (fixed at $\kappa=1$ throughout). Eq.~\eqref{eq:softmin} combines two desirable MIL properties:
+\begin{itemize}\setlength{\itemsep}{1.5pt}
+  \item \textbf{Smooth weakest-link interpolation:} As $\kappa\to 0$, $\Smin(z;\kappa)\to \frac{1}{T}\sum_{t=1}^T z_t$ (mean MIL), which dilutes sparse single-step errors; as $\kappa\to\infty$, $\Smin(z;\kappa)\to \min_t z_t$ (hard-min MIL), which starves non-minimum steps of gradient. Finite $\kappa=1$ focuses credit exponentially on low-validity steps while preserving smooth gradients across the trace.
+  \item \textbf{Exact length invariance:} Whenever all steps have equal validity $z_t\equiv c$, the $\frac{1}{T}$ normalization guarantees $\Smin(z;\kappa) = c$ identically for every trajectory length $T\ge 1$, preventing bag scores from drifting with trace length.
+\end{itemize}
+
+\subsection{Training Objective}
+We train the LoRA adapters and \texttt{StepValueHead} jointly using \emph{only} bag-level binary trajectory outcomes $y\in\{0,1\}$. Desirably, the learned scorer should assign high validity ($z_t > 0,\; p_t\to 1$) to every step of a passing trajectory and to the valid prefix $t < t^\star$ of a failing trajectory, while driving invalid steps ($t \ge t^\star$) sharply below zero ($z_t < 0,\; p_t\to 0$) so that a clear positive-to-negative transition occurs at $t^\star$.
+
+We minimize a single binary cross-entropy loss on the soft-min bag probability:
+\begin{equation}
+\mathcal{L}_{\mathrm{MIL}}(\theta)
+= \mathbb{E}_{(\tau,y)\sim\mathcal{D}}\Bigl[
+  -y\log \sigma\!\bigl(\Smin(z;\kappa)\bigr)
+  - (1-y)\log\bigl(1 - \sigma(\Smin(z;\kappa))\bigr)
+\Bigr].
+\label{eq:loss_mil}
+\end{equation}
+Differentiating Eq.~\eqref{eq:loss_mil} with respect to each step logit $z_t$ exposes its MIL credit-assignment behavior:
+\begin{equation}
+\frac{\partial \mathcal{L}_{\mathrm{MIL}}}{\partial z_t}
+= \bigl(\hat{P}(Y{=}1\mid x,\tau) - y\bigr)\,\alpha_t,
+\qquad
+\alpha_t = \frac{e^{-\kappa z_t}}{\sum_{u=1}^{T} e^{-\kappa z_u}}.
+\label{eq:grad_mil}
+\end{equation}
+On a passing trace ($y=1$), $\hat{P}-y < 0$, so every step is pushed upward with greatest weight on whichever step is currently weakest, suppressing false alarms on valid reasoning. On a failing trace ($y=0$), $\hat{P}-y > 0$, so negative pressure concentrates exponentially on the lowest-validity steps via $\alpha_t$ while keeping gradients alive across earlier steps. When training batches are curated as \textbf{mixed-outcome sibling pairs} $(\tau^+,\tau^-)$ from the same problem $x_i$, problem-level difficulty cancels directly inside every gradient update without adding any auxiliary loss term.
+
+\textbf{Remark (no training incentive to rebound).} From Eq.~\eqref{eq:grad_mil}, on any failing trace ($y=0$), $\partial\mathcal{L}_{\mathrm{MIL}}/\partial z_t = \hat{P}\,\alpha_t > 0$ for \emph{every} step $t$: pushing post-error logits $z_t$ ($t > t^\star$) further negative strictly reduces the loss. Outcome-only MIL therefore provides no gradient signal asking $z_t$ to rebound back above zero after $t^\star$, yielding a \emph{step-down validity cliff} (high for $t < t^\star$, persistently low for $t \ge t^\star$) rather than an isolated dip at $t^\star$.
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabular}{@{}p{0.96\linewidth}@{}}
+\toprule
+\textbf{Algorithm 1: Soft-Min MIL Training} \\
+\midrule
+\textbf{Input:} Mixed pairs $\mathcal{D}=\{(x_i,\tau_i^+,\tau_i^-)\}_{i=1}^{N}$ ($y_i^+=1,\;y_i^-=0$), backbone $f_\theta$, head $(w,b)$, $\kappa=1$. \\
+\textbf{1:} \textbf{for} each mini-batch of $B$ pairs $\{(x_i,\tau_i^+,\tau_i^-)\}_{i=1}^{B}$ \textbf{do} \\
+\textbf{2:} \quad \textbf{for} each trace $(\tau,y)$ in the batch \textbf{do} \\
+\textbf{3:} \quad\quad $\{h_{t,\text{end}}\}_{t=1}^{T}\gets f_\theta(x,\tau)$;\quad $z_t\gets w^\top\mathrm{LayerNorm}(h_{t,\text{end}})+b$ \\
+\textbf{4:} \quad\quad $\hat{P}\gets\sigma\!\bigl(-\frac{1}{\kappa}\log\bigl(\frac{1}{T}\sum_{t=1}^{T} e^{-\kappa z_t}\bigr)\bigr)$ \\
+\textbf{5:} \quad Update $(\theta,w,b)$ via AdamW on $\mathcal{L}=-\frac{1}{2B}\sum_{(\tau,y)}\bigl[y\log\hat{P}+(1-y)\log(1-\hat{P})\bigr]$. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Inference: Probability-Drop Failure Attribution}
+\textbf{Why naive negative blame ($-z_t$) fails.} Even when a trained MIL model predicts trajectory outcomes with $>94\%$ AUROC, selecting $\hat{t}=\arg\max_t(-z_t)$ collapses to $8\text{--}30\%$ Step@1 (Section~\ref{sec:analysis}). The cause is \emph{downstream contamination} \cite{do2026soap}: because $h_{t,\text{end}}$ is causally conditioned on the full prefix, every step $t > t^\star$ inherits the corrupted derivation from $t^\star$ and typically receives an even lower validity logit as the erroneous final answer emerges.
+
+\textbf{Step-to-step probability drop (\texttt{prob\_drop}).} To locate the \emph{earliest} error rather than the deepest downstream symptom, inference must detect the \emph{onset transition} from valid to invalid reasoning. Given step validities $p_t=\sigma(z_t)$ from a single forward pass on failed trace $(x,\tau)$, we score each step by its validity drop (Algorithm~2):
+\begin{equation}
+r_t^{\mathrm{drop}}(z) = p_{t-1} - p_t, \qquad p_0 = 1, \qquad \hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t^{\mathrm{drop}}(z).
+\label{eq:prob_drop}
+\end{equation}
+Along the valid prefix ($t < t^\star$), $p_{t-1}\approx p_t\approx 1 \Rightarrow r_t^{\mathrm{drop}}\approx 0$. At the earliest error $t^\star$, validity drops sharply ($p_{t^\star-1}\approx 1 \to p_{t^\star}\approx 0$), producing a clear spike $r_{t^\star}^{\mathrm{drop}}\approx 1$. Across all contaminated downstream steps $u > t^\star$, $p_{u-1}\approx p_u\approx 0$, so $r_u^{\mathrm{drop}}\approx 0$ automatically cancels downstream contamination.
+
+\begin{table}[H]
+\centering\footnotesize
+\begin{tabular}{@{}p{0.96\linewidth}@{}}
+\toprule
+\textbf{Algorithm 2: Probability-Drop Inference} \\
+\midrule
+\textbf{Input:} Failed trace $(x,\tau)$ with $T$ steps, trained $(f_\theta,w,b)$. \\
+\textbf{1:} $\{h_{t,\text{end}}\}_{t=1}^{T}\gets f_\theta(x,\tau)$;\quad $p_t\gets\sigma\bigl(w^\top\mathrm{LayerNorm}(h_{t,\text{end}})+b\bigr)$ \quad ($t=1,\dots,T$) \\
+\textbf{2:} $r_t^{\mathrm{drop}}\gets p_{t-1}-p_t$ for $t=1,\dots,T$ \quad ($p_0\gets 1$) \\
+\textbf{3:} \textbf{return} $\hat{t}\gets\arg\max_{t\in\{1,\dots,T\}} r_t^{\mathrm{drop}}$. \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Illustrative example from our trained Soft-Min MIL.} Table~\ref{tab:example} shows a real zero-shot ProcessBench trajectory (\texttt{math-490}: \emph{``The sum of four consecutive positive even integers is a perfect square. What is the least possible sum?''}; true answer $36$). Our Soft-Min MIL model immediately catches the false divisibility claim at Step~2 ($t^\star$), crashing $p_t$ from $0.937$ to $0.051$. Yet as downstream steps propagate the flawed premise to the blatantly non-square sum $76$, causal confidence of failure deepens ($z_t$ sinks from $-2.93$ to $-7.21$), causing naive $-z_t$ to blame Step~5. Because sigmoid saturation compresses that $-4.3$-logit downstream drift into a $0.050$ probability residual, \texttt{prob\_drop} cleanly isolates the validity onset cliff at Step~2 ($+0.886$).
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}cp{0.58\linewidth}rrrr@{}}
+\toprule
+Step & Reasoning step (abbreviated) & $z_t$ & $p_t$ & $-z_t$ & $p_{t-1}{-}p_t$ \\
+\midrule
+1 & Let integers be $x,x{+}2,x{+}4,x{+}6$; their sum is $4x{+}12$. \emph{(valid)} & $+2.70$ & $0.937$ & $-2.70$ & $+0.063$ \\
+2 & $4x=(y{-}2)(y{+}2){-}8$, so $y{-}2$ and $y{+}2$ are both divisible by $4$. \textbf{(true $t^\star$)} & $-2.93$ & $0.051$ & $+2.93$ & $\mathbf{+0.886}$ \\
+3 & Smallest $y$ are $6,10$; for $y{=}6$, $4x{=}20 \Rightarrow x{=}5$ (odd). \emph{(cascade)} & $-4.95$ & $0.007$ & $+4.95$ & $+0.044$ \\
+4 & For $y{=}10$, $x{=}16$; integers $16,18,20,22$ sum to $76$. \emph{(not a square)} & $-7.15$ & $0.001$ & $+7.15$ & $+0.006$ \\
+5 & The final answer is $\boxed{76}$. & $-7.21$ & $0.001$ & $\mathbf{+7.21}$ & $+0.000$ \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Worked inference example on ProcessBench (\texttt{math-490}).} Bold marks the argmax of each readout: naive $-z_t$ blames the final step ($+7.21$), whereas \texttt{prob\_drop} pinpoints the exact earliest error at Step~2 ($+0.886$).}
+\label{tab:example}
+\end{table}
+
+\section{Experiments}
+\subsection{Experimental Setup}
+\textbf{Data.} Training and validation trajectories are drawn from \textbf{ActPRM} \cite{duan2025}. We partition the training tasks into two strictly disjoint subsets of 5{,}000 mixed-outcome tasks each---\textbf{Block~A} and \textbf{Block~B}---where each task provides one passing and one failing trajectory (10{,}000 traces per block). All controlled outcome-only models train on exactly \textbf{10{,}000 trajectories} with 50/50 class balance:
+\begin{itemize}\setlength{\itemsep}{1.5pt}
+  \item \textbf{Mixed-outcome training (Block~A):} 5{,}000 passing and 5{,}000 failing traces paired on the same 5{,}000 tasks in Block~A.
+  \item \textbf{Disjoint-task control (Block~A pass + Block~B fail):} 5{,}000 passing traces from Block~A and 5{,}000 failing traces from Block~B, matching trace count and class balance with zero task overlap.
+\end{itemize}
+Validation uses 1{,}192 held-out ActPRM tasks (2{,}384 traces; outcome labels only). Test-time failure attribution is evaluated on all failed trajectories across three benchmarks (Table~\ref{tab:data}): in-domain \textbf{ActPRM} ($n{=}1{,}722$), zero-shot out-of-distribution \textbf{PRM800K} \cite{lightman2024prm800k} ($n{=}2{,}013$), and zero-shot OOD \textbf{ProcessBench} \cite{zheng2025processbench} ($n{=}2{,}221$, spanning GSM8K, MATH, OlympiadBench, and Omni-MATH).
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llrrrrr@{}}
+\toprule
+Dataset & Split (Role) & Tasks & Traces & Pass / Fail & Eval Fails & Steps (Med / Mean) \\
+\midrule
+ActPRM & Train (Block~A, mixed) & 5{,}000 & 10{,}000 & 5{,}000 / 5{,}000 & -- & 8 / 9.0 \\
+ActPRM & Validation (outcomes only) & 1{,}192 & 2{,}384 & 1{,}095 / 1{,}289 & -- & 8 / 8.7 \\
+\midrule
+ActPRM & Test (in-domain) & 2{,}000 & 4{,}000 & 1{,}516 / 2{,}484 & 1{,}722 & 8 / 9.0 \\
+PRM800K & Test (OOD, human labels) & 457 & 2{,}595 & 582 / 2{,}013 & 2{,}013 & 11 / 12.7 \\
+ProcessBench & Test (OOD, human labels) & 3{,}400 & 3{,}400 & 1{,}179 / 2{,}221 & 2{,}221 & 7 / 7.6 \\
+\bottomrule
+\end{tabular}
+\caption{Controlled dataset splits. Zero step labels are accessed during outcome-only training or validation.}
+\label{tab:data}
+\end{table}
+
+\textbf{Model and optimization.} All trained discriminative models share the same \texttt{Qwen/Qwen3.5-9B} bf16 backbone (without \texttt{lm\_head}), LoRA adapters ($r{=}16,\;\alpha{=}32$ on all attention and MLP projections), and float32 \texttt{StepValueHead} initialized with $w\sim\mathcal{N}(0, 0.01^2 I)$ and bias $b_0=0$ ($p_t^{(0)}=0.50$). Every arm trains for 1.0 epoch (312 optimizer steps, effective batch size 32 traces $= 16$ pairs, AdamW with cosine LR $5\times 10^{-5}$ for LoRA and $5\times 10^{-4}$ for the head), evaluated at the final checkpoint.
+
+\textbf{Metrics.} On failed trajectories, we report \textbf{Step@1} (exact match $\hat{t}=t^\star$) and \textbf{AUROC} (within-trace ranking AUROC of $t^\star$ against the remaining $T{-}1$ steps).
+
+\textbf{Main baselines.} We compare Soft-Min MIL against five competitive baseline families on the same \texttt{Qwen3.5-9B} backbone:
+\begin{itemize}\setlength{\itemsep}{1.5pt}
+  \item \textbf{Direct Prompting:} Zero-shot frozen \texttt{Qwen3.5-9B} (thinking disabled), scoring candidate step indices directly via log-probabilities given that the trace failed.
+  \item \textbf{Reasoning Prompting:} Zero-shot frozen \texttt{Qwen3.5-9B} with thinking enabled (capped at 4{,}096 reasoning tokens per trace, $\approx 400\times$ inference compute).
+  \item \textbf{OAT \cite{yeh2026oat}:} Official one-class latent neural CDE trained strictly on 10{,}000 passing trajectories (Block~A+B passes, 3-seed mean) over frozen \texttt{Qwen3.5-9B} step representations.
+  \item \textbf{Implicit PRM (CE and DPO) \cite{yuan2025implicit}:} Outcome-only token-level log-likelihood ratio models trained on the exact same Block~A 10{,}000 mixed traces via cross-entropy or DPO, scored by negative step reward ($-\Delta r_t$).
+  \item \textbf{Step-Supervised Oracles:} Matched \texttt{Qwen3.5-9B} LoRA + \texttt{StepValueHead} trained with ground-truth earliest-error step labels on 10{,}000 failed traces (Block~A+B fails) under two objectives: (a) \textbf{per-step BCE} ($y_{t^\star}{=}0$, $y_t{=}1$ for all $t\neq t^\star$) and (b) \textbf{1-of-$T$ Softmax CE} directly classifying $t^\star$ over $-z_1,\dots,-z_T$.
+\end{itemize}
+
+\subsection{Main Results}
+\textbf{Comparison with competitive baselines (RQ1).} Table~\ref{tab:main} summarizes failure-attribution performance across all three benchmarks. Three conclusions stand out:
+\begin{enumerate}\setlength{\itemsep}{1.5pt}
+  \item \textbf{Soft-Min MIL recovers 87--96\% of step-labeled oracles with zero step labels:} Trained solely on binary outcomes, \textbf{Soft-Min MIL (Mixed)} reaches \textbf{0.557} Step@1 on ActPRM ($90.1\%$ of per-step BCE $0.618$; $87.4\%$ of 1-of-$T$ CE $0.637$), \textbf{0.518} zero-shot OOD on PRM800K ($89.8\%$ of $0.577$; $91.7\%$ of $0.565$), and \textbf{0.686} zero-shot OOD on ProcessBench ($96.1\%$ of $0.714$; $94.9\%$ of $0.723$).
+  \item \textbf{Substantial gains over prior outcome-only and pass-only baselines:} One-class modeling on passing traces (OAT) sits near chance ($0.106$ / $0.034$ / $0.178$ Step@1), showing that subtle mathematical errors do not appear as latent-space outliers. Token-level Implicit PRM (CE and DPO) trails Soft-Min MIL by \textbf{13.0--31.8 points} in Step@1 across all three benchmarks ($0.412$--$0.427$ ActPRM, $0.294$--$0.312$ PRM800K, $0.368$--$0.394$ ProcessBench).
+  \item \textbf{Outperforms direct prompting everywhere and beats 4{,}096-token reasoning prompting on ProcessBench:} Soft-Min MIL outperforms frozen Direct Prompting on every split ($+3.4$ ActPRM, $+8.7$ PRM800K, $+6.8$ ProcessBench). Against Reasoning Prompting ($\approx 400\times$ inference compute), single-pass Soft-Min MIL trails on ActPRM ($0.557$ vs.\ $0.593$) and PRM800K ($0.518$ vs.\ $0.608$), yet wins decisively by \textbf{+7.9 points} on zero-shot ProcessBench ($0.686$ vs.\ $0.607$, AUROC $0.893$ vs.\ $0.870$).
+\end{enumerate}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Method & Supervision & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) \\
+& & Step@1 / AUROC & Step@1 / AUROC & Step@1 / AUROC \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Zero-shot prompting baselines (frozen Qwen3.5-9B)}} \\
+Direct Prompting & None (0-shot) & 0.523 / 0.835 & 0.431 / 0.818 & 0.618 / 0.873 \\
+Reasoning Prompting (4k tokens) & None ($\approx 400\times$ compute) & 0.593 / 0.842 & 0.608 / 0.871 & 0.607 / 0.870 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Outcome-only and pass-only trained baselines (10k traces, Qwen3.5-9B)}} \\
+OAT (3-seed mean) \cite{yeh2026oat} & Pass only ($10\mathrm{k}$) & 0.106 / 0.486 & 0.034 / 0.455 & 0.178 / 0.550 \\
+Implicit PRM (CE) \cite{yuan2025implicit} & Outcomes (mixed) & 0.412 / 0.749 & 0.294 / 0.729 & 0.394 / 0.743 \\
+Implicit PRM (DPO) \cite{yuan2025implicit} & Outcomes (mixed) & 0.427 / 0.793 & 0.312 / 0.753 & 0.368 / 0.739 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Ours: Soft-Min MIL (10k traces, single BCE loss, \texttt{prob\_drop} readout)}} \\
+Soft-Min MIL (Disjoint) & Outcomes (disjoint) & 0.524 / 0.809 & 0.489 / 0.831 & 0.665 / 0.883 \\
+\textbf{Soft-Min MIL (Mixed)} & \textbf{Outcomes (mixed)} & \textbf{0.557} / \textbf{0.823} & \textbf{0.518} / \textbf{0.835} & \textbf{0.686} / \textbf{0.893} \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Step-labeled supervised upper bounds (matched architecture, 10k failed traces, $-z_t$ readout)}} \\
+Step-Supervised Oracle (per-step BCE) & Step labels ($10\mathrm{k}$) & 0.618 / 0.891 & 0.577 / 0.875 & 0.714 / 0.922 \\
+Step-Supervised Oracle (1-of-$T$ CE) & Step labels ($10\mathrm{k}$) & 0.637 / 0.900 & 0.565 / 0.872 & 0.723 / 0.928 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Main failure-attribution comparison (RQ1).} Bold highlights the best outcome-only trained model. Both Step-Supervised Oracles train on 10{,}000 failed traces and are scored directly with $-z_t$ (per-step BCE under \texttt{prob\_drop} yields $0.607 / 0.557 / 0.723$ Step@1).}
+\label{tab:main}
+\end{table}
+
+\textbf{Does mixed-outcome task curation beat disjoint tasks? (RQ2).} Table~\ref{tab:mixed} reports the full $4\times 2$ comparison across all four MIL aggregators trained under identical trace count ($10{,}000$), class balance ($50/50$), and schedule, varying only whether passing and failing traces come from the same tasks (Mixed) or strictly non-overlapping tasks (Disjoint). Two findings emerge: (1) \textbf{the effect of mixed-outcome curation is aggregator-dependent}---for \textbf{Soft-Min MIL}, mixed sibling pairs improve Step@1 and AUROC on every benchmark (\textbf{+3.3} ActPRM, \textbf{+2.9} PRM800K, \textbf{+2.1} ProcessBench) despite slightly lower bag-level validation AUROC ($0.945$ vs.\ $0.953$), whereas \textbf{ABMIL} is split ($+3.3\,/\,{-}4.4\,/\,{+}1.5$), and \textbf{Mean MIL} (${-}17.3\,/\,{-}2.7\,/\,{-}20.1$) and \textbf{Hard-Min MIL} (${-}22.8\,/\,{-}23.8\,/\,{-}27.3$) degrade substantially under mixed pairs on this single seed (mixed Hard-Min collapses early onto terminal shortcuts); and (2) \textbf{Soft-Min MIL wins decisively under \emph{both} curation regimes}---even Disjoint Soft-Min MIL ($0.524 / 0.489 / 0.665$) beats Mean, Hard-Min, and ABMIL under either Disjoint or Mixed training across all three benchmarks, with Mixed Soft-Min MIL ($0.557 / 0.518 / 0.686$) ranking first overall.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+MIL Aggregator & Curation & Val Bag & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) & Mixed $-$ Disjoint \\
+& & AUROC & Step@1 / AUROC & Step@1 / AUROC & Step@1 / AUROC & (Step@1 pts) \\
+\midrule
+Mean MIL ($\kappa{\to}0$) & Disjoint & 0.936 & 0.425 / 0.748 & 0.128 / 0.728 & 0.474 / 0.808 & -- \\
+ & Mixed & 0.935 & 0.252 / 0.710 & 0.101 / 0.720 & 0.273 / 0.761 & ${-}17.3\,/\,{-}2.7\,/\,{-}20.1$ \\
+\midrule
+Hard-Min MIL ($\kappa{\to}\infty$) & Disjoint & 0.943 & 0.464 / 0.785 & 0.444 / 0.807 & 0.546 / 0.844 & -- \\
+ & Mixed & 0.944 & 0.236 / 0.698 & 0.206 / 0.715 & 0.273 / 0.730 & ${-}22.8\,/\,{-}23.8\,/\,{-}27.3$ \\
+\midrule
+Gated Attention (ABMIL) & Disjoint & 0.945 & 0.482 / 0.770 & 0.356 / 0.754 & 0.583 / 0.839 & -- \\
+ & Mixed & 0.949 & 0.515 / 0.787 & 0.312 / 0.755 & 0.598 / 0.854 & ${+}3.3\,/\,{-}4.4\,/\,{+}1.5$ \\
+\midrule
+\textbf{Soft-Min MIL ($\kappa{=}1$)} & Disjoint & \textbf{0.953} & 0.524 / 0.809 & 0.489 / 0.831 & 0.665 / 0.883 & -- \\
+ & \textbf{Mixed} & 0.945 & \textbf{0.557} / \textbf{0.823} & \textbf{0.518} / \textbf{0.835} & \textbf{0.686} / \textbf{0.893} & \yes{+3.3 / +2.9 / +2.1} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Full $4\times 2$ comparison of mixed-outcome vs.\ disjoint-task curation across MIL aggregators (RQ2).} All cells report Step@1 / AUROC under \texttt{prob\_drop}. Mixed-outcome curation helps Soft-Min MIL across every split but is aggregator-dependent; Soft-Min MIL dominates under both Disjoint and Mixed training.}
+\label{tab:mixed}
+\end{table}
+
+\textbf{Zero-shot transfer and finetuning on multi-agent trajectories.} To test whether Soft-Min MIL transfers beyond math CoT, we evaluate the math-trained \textbf{Soft-Min MIL (Mixed)} checkpoint (\textbf{Base}) zero-shot on four out-of-distribution multi-agent failure-attribution benchmarks---Who\&When Hand-Crafted \cite{zhang2025whowhen} ($n{=}58$), pooled TraceElephant Magentic-One \cite{chen2026traceelephant} ($n{=}90$; GAIA + AssistantBench), and MP-Bench MagenticOne\_GAIA \cite{in2026mpbench} ($n{=}88$ majority $\ge 2/3$ experts; $n{=}100$ union $\ge 1/3$ experts; any-hit Top-$k$)---and compare against \textbf{Finetuned}, initialized from Base and trained for 2 epochs ($296$ exact $50/50$ balanced steps) on $1{,}840$ non-GAIA Magentic-One rollouts (\texttt{trajectories-v1.2}, zero step labels). As shown in Table~\ref{tab:agentic}, \textbf{Base} ($-z_t$) transfers strongly out of the box, reaching $3.8\times$ random Top-1 on TE-M1 ($0.189$ vs.\ $0.050$) and $+15.4$ pts above random on MP-Bench maj$\ge 2$ ($0.352$ vs.\ $0.198$). Agentic finetuning (\textbf{Finetuned}) improves Who\&When HC across all Top-$k$ (\texttt{prob\_drop} Top-1 $0.052{\to}0.086$, Top-3 $0.138{\to}0.172$; $-z_t$ Top-5 $0.207{\to}0.293$), pushes MP-Bench union to $0.620 / 0.820 / 0.930$, and lifts \texttt{prob\_drop} Top-1 across every benchmark (e.g., MP-Bench maj$\ge 2$ $0.136{\to}0.182$, union $0.330{\to}0.450$; TE-M1 Top-5 $0.378{\to}0.411$), while late-step failure drift in the agentic traces keeps \textbf{Base} ($-z_t$) ahead on TE-M1 and MP-Bench maj$\ge 2$ Top-1.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.2pt}
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+Model & Readout & Who\&When HC ($58$) & TE-M1 ($90$) & MP-Bench maj$\ge 2$ ($88$) & MP-Bench union ($100$) \\
+& & Top-1 / 3 / 5 & Top-1 / 3 / 5 & Top-1 / 3 / 5 & Top-1 / 3 / 5 \\
+\midrule
+\emph{Random} & \emph{Uniform} & 0.046 / 0.138 / 0.217 & 0.050 / 0.151 / 0.252 & 0.198 / 0.471 / 0.641 & 0.451 / 0.762 / 0.881 \\
+\midrule
+Base (math)
+ & \texttt{prob\_drop} & 0.052 / 0.138 / 0.190 & 0.067 / 0.244 / 0.378 & 0.136 / 0.489 / 0.625 & 0.330 / 0.760 / 0.840 \\
+ & $-z_t$ & 0.052 / 0.121 / 0.207 & \textbf{0.189} / \textbf{0.333} / \textbf{0.444} & \textbf{0.352} / \textbf{0.545} / \textbf{0.693} & 0.580 / 0.790 / 0.900 \\
+\midrule
+Finetuned
+ & \texttt{prob\_drop} & \textbf{0.086} / \textbf{0.172} / 0.224 & 0.078 / 0.244 / 0.411 & 0.182 / 0.455 / 0.625 & 0.450 / 0.800 / 0.860 \\
+ & $-z_t$ & 0.069 / 0.155 / \textbf{0.293} & 0.100 / 0.300 / 0.411 & 0.261 / 0.477 / 0.602 & \textbf{0.620} / \textbf{0.820} / \textbf{0.930} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Multi-agent failure-attribution transfer (Top-1 / Top-3 / Top-5 accuracy).} \textbf{Base} is our math-trained Soft-Min MIL (Mixed) checkpoint evaluated zero-shot; \textbf{Finetuned} continues training from Base for 2 epochs on $1{,}840$ non-GAIA agentic trajectories with binary outcomes only. TE-M1 pools all $90$ scorable TraceElephant Magentic-One traces (GAIA + AssistantBench); MP-Bench reports any-hit Top-$k$. Bold marks the best score per metric.}
+\label{tab:agentic}
+\end{table}
+
+\subsection{Analysis: MIL Formulations and Test-Time Readouts}
+\label{sec:analysis}
+To identify \emph{which MIL aggregator} and \emph{which test-time readout} drive failure attribution, Table~\ref{tab:matrix} reports the \textbf{MIL Aggregator $\times$ Test-Time Readout Matrix} across four standard MIL pooling variants trained on identical Block~A mixed-outcome data, alongside the Step-Supervised Oracle under the same readouts.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lllcccc@{}}
+\toprule
+Aggregator (Mixed $5\mathrm{k}$) & Pooled bag & Readout & Val Bag & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) \\
+& & & AUROC & Step@1 / AUROC & Step@1 / AUROC & Step@1 / AUROC \\
+\midrule
+Mean MIL
+ & $\frac{1}{T}\sum_t z_t$
+ & Neg.\ ($-z_t$) & 0.935 & 0.278 / 0.706 & 0.210 / 0.681 & 0.249 / 0.673 \\
+ & & Drop ($p_{t-1}{-}p_t$) & & 0.252 / 0.710 & 0.101 / 0.720 & 0.273 / 0.761 \\
+\midrule
+Hard-Min MIL
+ & $\min_t z_t$
+ & Neg.\ ($-z_t$) & 0.944 & 0.078 / 0.634 & 0.028 / 0.583 & 0.041 / 0.562 \\
+ & & Drop ($p_{t-1}{-}p_t$) & & 0.236 / 0.698 & 0.206 / 0.715 & 0.273 / 0.730 \\
+\midrule
+ABMIL \cite{ilse2018abmil}
+ & $w_c^\top\!\sum_t a_t h_t {+} b$
+ & Attn.\ ($a_t$) & \textbf{0.949} & 0.173 / 0.666 & 0.093 / 0.615 & 0.103 / 0.588 \\
+ & & Neg.\ ($-z_t$) & & 0.301 / 0.716 & 0.151 / 0.659 & 0.226 / 0.661 \\
+ & & Drop ($p_{t-1}{-}p_t$) & & 0.515 / 0.787 & 0.312 / 0.755 & 0.598 / 0.854 \\
+\midrule
+\textbf{Soft-Min ($\kappa{=}1$)}
+ & $-\frac{1}{\kappa}\log\!\bigl(\frac{1}{T}\sum_t e^{-\kappa z_t}\bigr)$
+ & Neg.\ ($-z_t$) & 0.945 & 0.270 / 0.704 & 0.200 / 0.656 & 0.201 / 0.638 \\
+ & & \textbf{Drop ($p_{t-1}{-}p_t$)} & & \textbf{0.557} / \textbf{0.823} & \textbf{0.518} / \textbf{0.835} & \textbf{0.686} / \textbf{0.893} \\
+\midrule
+Oracle (per-step BCE)
+ & \emph{Per-step BCE}
+ & Neg.\ ($-z_t$) & -- & 0.618 / 0.891 & 0.577 / 0.875 & 0.714 / 0.922 \\
+ & & Drop ($p_{t-1}{-}p_t$) & & 0.607 / 0.835 & 0.557 / 0.834 & 0.723 / 0.889 \\
+Oracle (1-of-$T$ CE)
+ & \emph{1-of-$T$ softmax}
+ & Neg.\ ($-z_t$) & -- & 0.637 / 0.900 & 0.565 / 0.872 & 0.723 / 0.928 \\
+ & & Drop ($p_{t-1}{-}p_t$) & & 0.459 / 0.795 & 0.458 / 0.808 & 0.568 / 0.842 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{MIL Aggregator $\times$ Test-Time Readout Matrix.} All MIL variants train on identical Block~A mixed-outcome data; the two Step-Supervised Oracles train on 10{,}000 failed traces with ground-truth $t^\star$. Bold marks the best outcome-only score per column.}
+\label{tab:matrix}
+\end{table}
+
+\textbf{1. Which MIL formulation works best?} \textbf{Soft-Min MIL ($\kappa=1$)} wins decisively across every benchmark, while all three standard alternatives fail in distinct ways:
+\begin{itemize}\setlength{\itemsep}{1.5pt}
+  \item \textbf{Mean MIL ($\kappa\to 0$)} distributes uniform $1/T$ gradients across all steps, diluting the sparse error signal ($0.252$--$0.278$ ActPRM, $0.101$--$0.210$ PRM800K, $0.249$--$0.273$ ProcessBench).
+  \item \textbf{Hard-Min MIL ($\kappa\to\infty$)} backpropagates through only a single step per trace, locking onto terminal symptoms ($0.078$ / $0.028$ / $0.041$ under $-z_t$) and stalling at $0.206$--$0.273$ even with \texttt{prob\_drop}.
+  \item \textbf{Gated Attention MIL (ABMIL)} achieves the highest validation bag AUROC ($0.949$) and solid in-domain \texttt{prob\_drop} ($0.515$), yet its native attention weights collapse ($0.093$--$0.173$) and its OOD attribution drops sharply on longer, finer-grained PRM800K traces ($0.312$, trailing Soft-Min MIL by \textbf{$-20.6$ points}).
+\end{itemize}
+
+\textbf{2. Which test-time readout works best?} Across \emph{every} outcome-only MIL model (under both mixed and disjoint training), naive per-step blame ($-z_t$) collapses under downstream contamination ($0.078$--$0.301$ ActPRM, $0.028$--$0.210$ PRM800K, $0.041$--$0.249$ ProcessBench). Simply switching at inference time from $-z_t$ to \texttt{prob\_drop} ($p_{t-1}-p_t$, zero retraining) unlocks \textbf{+28.7 / +31.8 / +48.5 points} for Soft-Min MIL---confirming that detecting the validity \emph{onset transition} is essential when outcome-only training gives no incentive for $z_t$ to rebound after $t^\star$. By contrast, both Step-Supervised Oracles explicitly supervise $t > t^\star$ as non-first-error, eliminating downstream contamination at training time so $-z_t$ performs strongly ($0.618 / 0.577 / 0.714$ for per-step BCE; $0.637 / 0.565 / 0.723$ for 1-of-$T$ softmax CE). Because per-step BCE anchors non-error logits well above zero ($p_t\approx 0.98$), \texttt{prob\_drop} remains strong on it ($0.607 / 0.557 / 0.723$), whereas shift-invariant 1-of-$T$ softmax leaves non-error logits near $+0.8$, making \texttt{prob\_drop} naturally weaker ($0.459 / 0.458 / 0.568$).
+
+\begin{keybox}[Key Takeaways]
+\textbf{(1)} \textbf{Soft-Min MIL ($\kappa{=}1$)} trained with a single binary cross-entropy loss on trajectory outcomes recovers \textbf{87--96\%} of step-supervised oracles across ActPRM, PRM800K, and ProcessBench---beating Implicit PRM by $+13$ to $+32$ pts, OAT by $+45$ to $+51$ pts, and 4{,}096-token reasoning prompting by $+7.9$ pts on ProcessBench at $\approx 400\times$ lower cost.
+\textbf{(2)} \textbf{Soft-Min MIL dominates under both disjoint and mixed curation:} mixed-outcome sibling pairs improve Soft-Min MIL by $+2.1$ to $+3.3$ pts across every benchmark, though the full $4\times 2$ ablation shows mixed curation is aggregator-dependent (hurting Mean and Hard-Min MIL); even Disjoint Soft-Min MIL beats every alternative MIL aggregator under either curation.
+\textbf{(3)} Pairing \textbf{soft-min MIL pooling} at training with a \textbf{probability-drop readout} (\texttt{prob\_drop}) at inference is decisive on mathematical reasoning: it outperforms Mean, Hard-Min, and ABMIL and lifts attribution by $+29$ to $+49$ pts over naive $-z_t$ scoring.
+\textbf{(4)} Trained purely on math CoT, Soft-Min MIL transfers strongly zero-shot to multi-agent failure attribution ($3.8\times$ random on TE-M1; $+15.4$ pts on MP-Bench maj$\ge 2$), with agentic finetuning further improving Who\&When HC and MP-Bench union.
+\end{keybox}
+
+\begin{thebibliography}{12}\setlength{\itemsep}{1.5pt}\footnotesize
+\bibitem{chen2026traceelephant} M.~Chen et al., \emph{Seeing the Whole Elephant: A Benchmark for Failure Attribution in LLM-based Multi-Agent Systems (TraceElephant)}, ACL 2026, arXiv:2604.22708.
+\bibitem{dietterich1997mil} T.~G.~Dietterich, R.~H.~Lathrop, and T.~Lozano-P\'erez, \emph{Solving the Multiple Instance Problem with Axis-Parallel Rectangles}, Artificial Intelligence, 89(1--2):31--71, 1997.
+\bibitem{do2026soap} N.-T.~Do, J.~Fang, B.~Li, Z.~Fang, and S.~Du, \emph{Can Failed Trajectories Reveal Where Agents Go Wrong? Agentic Failure Attribution Without Step-Level Labels (SOAP)}, arXiv:2610.13105, 2026.
+\bibitem{duan2025} R.~Duan et al., \emph{ActPRM: Efficient Process Reward Model Training via Active Learning}, arXiv:2504.10559, 2025.
+\bibitem{ilse2018abmil} M.~Ilse, J.~Tomczak, and M.~Welling, \emph{Attention-Based Deep Multiple Instance Learning}, ICML 2018.
+\bibitem{in2026mpbench} Y.~In et al., \emph{Rethinking Failure Attribution in Multi-Agent Systems: A Multi-Perspective Benchmark and Evaluation (MP-Bench)}, arXiv:2603.25001, 2026.
+\bibitem{lightman2024prm800k} H.~Lightman et al., \emph{Let's Verify Step by Step (PRM800K)}, ICLR 2024.
+\bibitem{pinheiro2015lse} P.~O.~Pinheiro and R.~Collobert, \emph{From Image-Level to Pixel-Level Labeling with Convolutional Networks}, CVPR 2015.
+\bibitem{ramon2000mil} J.~Ramon and L.~De~Raedt, \emph{Multi Instance Neural Networks}, ICML Workshop on Attribute-Value and Relational Learning, 2000.
+\bibitem{yeh2026oat} S.~Yeh, Y.~Zhu, S.~Deep, and S.~Li, \emph{Tracing Agentic Failure from the Flow of Success (OAT)}, NeurIPS 2026, arXiv:2607.12747.
+\bibitem{yuan2025implicit} L.~Yuan et al., \emph{Free Process Rewards without Process Labels}, ICML 2025, arXiv:2412.01981.
+\bibitem{zhang2025whowhen} S.~Zhang et al., \emph{Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems (Who\&When)}, ICML 2025, arXiv:2505.00212.
+\bibitem{zheng2025processbench} C.~Zheng et al., \emph{ProcessBench: Identifying Process Errors in Mathematical Reasoning}, ACL 2025.
+\end{thebibliography}
+
+\end{document}

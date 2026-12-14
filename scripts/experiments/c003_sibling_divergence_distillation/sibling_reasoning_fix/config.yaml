@@ -1,0 +1,28 @@
+setup:
+  model: qwen3_8b_sibling_comparator_v2
+  dataset:
+    - prm800k_auto_outcome_1500x8_v1
+    - actprm_auto_outcome_k2_v1
+  metric: first_error_step_v1
+
+params:
+  datasets:
+    prm800k:
+      embedding: assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+      splits_file: assets/experiments/c001_outcome_only_pilot/rollout_splits/prm800k_splits.jsonl
+      ref_single_reasoning: assets/experiments/c003_sibling_divergence_distillation/comparator_audit/prm800k/single_reasoning.jsonl
+      ref_sibling_reasoning: assets/experiments/c003_sibling_divergence_distillation/comparator_audit/prm800k/sibling1_reasoning.jsonl
+      ref_single_direct: assets/experiments/c003_sibling_divergence_distillation/comparator_audit/prm800k/single_direct.jsonl
+      ref_sibling_direct: assets/experiments/c003_sibling_divergence_distillation/comparator_audit/prm800k/sibling_direct.jsonl
+    actprm:
+      embedding: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_L27.npz
+      splits_file: assets/experiments/c003_sibling_divergence_distillation/actprm_prep/actprm_splits.jsonl
+      ref_single_reasoning: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/val/single_reasoning.jsonl
+      ref_sibling_reasoning: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/val/sibling1_reasoning.jsonl
+      ref_single_direct: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/val/single_direct.jsonl
+      ref_sibling_direct: assets/experiments/c003_sibling_divergence_distillation/actprm_comparator/val/sibling1_direct.jsonl
+  eval_split: val
+  max_pair_chars: 14000
+  reasoning_batch: 12
+  smoke_traces: 4
+  smoke_max_new_tokens: 64

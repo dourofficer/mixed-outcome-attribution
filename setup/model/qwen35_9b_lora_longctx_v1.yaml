@@ -1,0 +1,31 @@
+# Qwen3.5-9B text decoder (Qwen3_5ForCausalLM) in bfloat16 with long-context agentic budgets.
+# Same hybrid LoRA adapters as qwen35_9b_lora_v1, with 16k train / 32k eval sequence budgets and role-aware head+tail per-step caps.
+name: Qwen3.5-9B bf16 text-only LoRA long-context (16k train / 32k eval)
+model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+dtype: bfloat16
+max_seq_len: 16384
+eval_max_seq_len: 32768
+step_truncation:
+  mode: head_tail
+  head_ratio: 0.6
+  obs_max_tokens: 512
+  reason_max_tokens: 1024
+  obs_agents: [WebSurfer, ComputerTerminal, FileSurfer, user, human]
+  dynamic_shrink_to_fit: true
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - in_proj_qkv
+    - in_proj_z
+    - in_proj_a
+    - in_proj_b
+    - out_proj
+    - gate_proj
+    - up_proj
+    - down_proj

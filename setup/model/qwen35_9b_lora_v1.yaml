@@ -1,0 +1,24 @@
+# Qwen3.5-9B text decoder (Qwen3_5ForCausalLM) in bfloat16 with matched LoRA adapters across hybrid layers.
+# Covers both the 24 GatedDeltaNet linear_attn layers, the 8 full self_attn layers, and all 32 MLP layers.
+# Frozen once used by C004. To change anything, copy to _v2.
+name: Qwen3.5-9B bf16 text-only LoRA (hybrid linear_attn + self_attn + MLP)
+model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+dtype: bfloat16
+max_seq_len: 4096
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - in_proj_qkv
+    - in_proj_z
+    - in_proj_a
+    - in_proj_b
+    - out_proj
+    - gate_proj
+    - up_proj
+    - down_proj

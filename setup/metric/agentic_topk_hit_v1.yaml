@@ -1,0 +1,7 @@
+# Agentic step-level localization accuracy metrics: Top-1, Top-3, Top-5 only.
+name: Agentic Top-1 / Top-3 / Top-5 Hit Accuracy (single-step exact & MP-Bench any-hit)
+ks: [1, 3, 5]
+single_step_rule: exact match of ground-truth mistake_step in top-k predicted steps
+multi_step_rule: any-hit (counts as 1 if top-k predicted steps intersect ground-truth error step set)
+mp_bench_target_sets: [maj2, union]
+readouts: [prob_drop, first_error_post, neg_logit]

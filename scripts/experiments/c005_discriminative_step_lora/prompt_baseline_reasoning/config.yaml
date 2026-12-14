@@ -1,0 +1,21 @@
+setup:
+  dataset:
+    - prm800k_auto_outcome_1500x8_v1
+    - processbench_v1
+    - actprm_auto_outcome_k2_v1
+  model: qwen35_9b_judge_v1
+  metric: first_error_step_v1
+params:
+  seed: 20261210
+  max_prompt_tokens: 3072
+  max_think_tokens: 1536
+  gen_batch_size: 16
+  temperature: 0.6
+  top_p: 0.95
+  top_k: 20
+  # Stratified cap per split (600 PRM800K fails + 800 ProcessBench [200/subset] + 600 ActPRM fails = 2,000 traces)
+  # Adjust to 0 for full 7,135 traces depending on smoke throughput!
+  max_traces_per_split: 800
+  smoke_eval_traces: 16
+  smoke_think_tokens: 64
+  smoke_batch_size: 4

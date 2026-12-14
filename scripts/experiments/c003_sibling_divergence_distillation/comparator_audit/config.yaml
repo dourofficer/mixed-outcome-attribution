@@ -1,0 +1,19 @@
+setup:
+  dataset:
+    - versaprm_rollouts_1000x8_v1
+    - prm800k_auto_outcome_1500x8_v1
+  model: qwen3_8b_sibling_comparator_v1
+  metric: first_error_step_val_v1
+params:
+  embeddings:
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/versaprm_L27.npz
+    - assets/experiments/c001_outcome_only_pilot/step_embeddings/prm800k_L27.npz
+  eval_split: val
+  max_siblings: 3
+  max_pair_chars: 14000
+  reasoning_traces: 120
+  reasoning_batch: 16
+  seed: 20261205
+  smoke_traces: 6
+  smoke_reasoning_traces: 4
+  smoke_max_new_tokens: 128

@@ -1,0 +1,52 @@
+setup:
+  dataset:
+    - actprm_auto_outcome_k2_v1
+    - prm800k_auto_outcome_1500x8_v1
+    - processbench_v1
+  model: qwen35_9b_lora_v1
+  metric: first_error_step_v1
+params:
+  seed: 20261209
+  eval_seed: 20261208
+  weight_decay: 0.01
+  max_grad_norm: 1.0
+  warmup_ratio: 0.05
+  lm_head_chunk_size: 512
+  val_nll_max_samples: 256
+  actprm_val_score_max: 2000
+
+  # Stage 1: shared-style LoRA on 10,000 balanced non-mixed ActPRM traces (disjoint from I_mix)
+  stage1_pass_tasks: 2500
+  stage1_fail_tasks: 2500
+  stage1_epochs: 1
+  stage1_lr: 1.0e-4
+  stage1_grad_accum: 32
+  stage1_eval_every: 52
+
+  # Stage 2 Arm 1: pure generative SFT branching from pi_style on 1,647 I_mix pairs
+  stage2_sft_epochs: 2
+  stage2_sft_lr: 3.0e-5
+  stage2_sft_grad_accum: 32
+  stage2_sft_eval_every: 25
+
+  # Stage 2 Arms 2-4: within-task contrastive training (GeDi sum/min + DPO soft-min) on 1,647 I_mix pairs
+  contrastive_epochs: 2
+  contrastive_lr: 2.0e-5
+  contrastive_pair_grad_accum: 16
+  contrastive_eval_every: 40
+  contrastive_val_pairs: 128
+  gedi_lambda: 0.5
+  dpo_nll_weight: 0.1
+  beta_sum: 0.05
+  beta_min: 0.25
+  kappa_min: 0.5
+
+  # Smoke test overrides
+  smoke_stage1_traces: 16
+  smoke_stage2_pairs: 8
+  smoke_val_traces: 8
+  smoke_val_pairs: 4
+  smoke_eval_traces: 16
+  smoke_grad_accum: 4
+  smoke_pair_grad_accum: 2
+  smoke_opt_steps: 2

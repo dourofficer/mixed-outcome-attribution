@@ -1,0 +1,18 @@
+# Curated non-GAIA Option A training split from nguyenthanhdo/trajectories-v1.2.
+name: Agentic Trajectories v1.2 Option A (0% GAIA, 90% web/coding with capped timeouts, 10% math keeping all 97 fails)
+source: https://huggingface.co/datasets/nguyenthanhdo/trajectories-v1.2
+outcome: binary task success (correct == True vs is_clean_fail == True; rollout errors and judge parse failures removed)
+step_labels: none (outcome-only training)
+filter:
+  drop_sources: [gaia]
+  exclude_rollout_errors: true
+  require_judge_parse_ok: true
+  require_clean_fail: true
+  web_coding_sources: [dabench, dsqa, frames, taskcraft, webwalkerqa]
+  math_sources: [math]
+  max_web_timeout_fails: 115
+  math_target_ratio: 0.10
+  keep_all_math_fails: true
+  strip_termination_phrases: true
+seed: 20261213
+output_file: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/train_trajectories_optA.jsonl
