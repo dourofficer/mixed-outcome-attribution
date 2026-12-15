@@ -8,7 +8,7 @@ Read this first. Update it in the same step whenever a campaign opens or closes,
 
 ## Live runs
 <!-- one line each: experiment · cards · tmux session · output folder · started YYYY-MM-DD -->
-- None.
+- `gpu-session` persistent reservation (Slurm `1140395`, `RTXA6Kq` / `node16`) · `4× NVIDIA RTX 6000 Ada` · non-interactive `experiment_runner` (`~/.cache/gpu-runs/current` → `~/.cache/gpu-runs/run-20261215-160352-64856cbb`) · running 4× silent 1-GPU C005 `M3` fallback workers (`K<=4` slot packing ready) · started 2026-12-15
 
 ## Waiting on [RESEARCHER]
 - `CLAUDE.md`: Claude added a "Cluster" line to the compute rules (Slurm, `~/slurm.md`, `UV_NO_SYNC=1`) and left the `[RESEARCHER]` placeholder as it is in the sister repo. Change either if wanted.
