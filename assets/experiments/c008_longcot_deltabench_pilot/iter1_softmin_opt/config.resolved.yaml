@@ -1,0 +1,113 @@
+setup:
+  dataset:
+  - id: openr1_math_cert_12k_v2
+    sha256: 5c2fe616fd704b5cbeccf88fce095edf2c633108991f357c833926b604787e48
+    content:
+      name: OpenR1-Math-220k Certified-Gold Clean 12k Long-CoT v2 (DeepSeek-R1, think-only)
+      source_repo: open-r1/OpenR1-Math-220k
+      source_config: all
+      openr1_parquet_dir: data/openr1_math_220k_all/all
+      curated_dir: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math_v2
+      train_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math_v2/openr1_math_cert_12k_train.jsonl
+      val_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math_v2/openr1_math_cert_12k_val.jsonl
+      num_train_pairs: 1600
+      num_val_pairs: 400
+      min_tokens: 128
+      max_tokens: 12288
+      min_steps: 4
+      disjoint_max_tok_diff: 350
+      disjoint_max_step_diff: 15
+      step_delimiter: '
+
+
+        '
+      trace_mode: think_only
+      dedup_against:
+      - data/deltabench/Deltabench_v1.csv
+      seed: 20261215
+  - id: deltabench_v1
+    sha256: b235052e9e31d3ec5e5bedc7304a0db31026fc78f2b8ae90a549132e832c80f7
+    content:
+      name: DeltaBench v1 Long-CoT Error Localization (4 domains, 1,236 traces)
+      source_repo: OpenStellarTeam/DeltaBench
+      raw_csv: data/deltabench/Deltabench_v1.csv
+      eval_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math/deltabench_v1_eval.jsonl
+      domains:
+      - math
+      - code
+      - Physics&Chemistry&Biology
+      - general
+      num_total_traces: 1236
+      num_error_traces: 1173
+      num_clean_error_step_traces: 1108
+  model:
+    id: qwen35_9b_lora_longcot_12k_v2
+    sha256: d45f9bed5ec0c8afaf0d87e3e508880eb91c27590e4dbf1b452d36dad4b616d3
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA Long-CoT (12k train / 16k eval)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      fallback_hf_id: Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 12288
+      eval_max_seq_len: 16384
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+  metric:
+    id: deltabench_attribution_v1
+    sha256: 5ab4f60559154babc2c091fbee0ec7ccb943405392c55c572d7ca8bc65ad6025
+    content:
+      name: DeltaBench Section Macro-F1 + Section@1 + secondary Step@1
+      primary_metrics:
+      - section_macro_f1
+      - section_at_1
+      - section_hit_at_1
+      - section_auroc
+      secondary_metrics:
+      - step_at_1
+      - step_auroc
+      zscore_threshold: 1.0
+      slices:
+      - overall
+      - math
+      - code
+      - Physics&Chemistry&Biology
+      - general
+      - has_reflection
+      - no_reflection
+      - has_strategy_shift
+params:
+  seed: 20261209
+  kappa: 1.0
+  num_epochs: 3
+  lr_lora: 5.0e-05
+  lr_head: 0.0002
+  init_bias: 0.0
+  weight_decay: 0.01
+  warmup_ratio: 0.05
+  max_grad_norm: 1.0
+  batch_pairs: 8
+  num_evals_total: 8
+  max_train_tokens: 24576
+  max_train_bs: 8
+  max_eval_tokens: 24576
+  max_eval_bs: 8
+  smoke_train_pairs: 8
+  smoke_val_traces: 8
+  smoke_db_traces: 12
+  smoke_batch_pairs: 2
+  smoke_opt_steps: 2

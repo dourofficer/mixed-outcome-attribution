@@ -1,0 +1,97 @@
+setup:
+  dataset:
+    - prm800k_auto_outcome_1500x8_v1
+    - processbench_v1
+    - actprm_auto_outcome_k2_v1
+    - actprm_clean_mixed_5k_v1
+    - actprm_clean_mixed_10k_v1
+  metric: first_error_step_v1
+params:
+  smoke_eval_traces: 32
+  models:
+    - name: c005_softmin_k1_mixed
+      group: C005 MIL (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/scores/m3_mil_softmin_lse/end
+    - name: c005_softmin_k1_disjoint
+      group: C005 MIL (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/m3_softmin_followup/scores/m3_softmin_disjoint/end
+    - name: c005_mean_mixed
+      group: C005 MIL (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/scores/m1_mil_mean/end
+    - name: c005_hardmin_mixed
+      group: C005 MIL (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/scores/m2_mil_hardmin/end
+    - name: c005_abmil_mixed
+      group: C005 MIL (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/scores/m4_mil_abmil/end
+    - name: c005_survival_mixed
+      group: C005 MIL (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/clean_actprm_ablation/scores/a3_surv_pair/end
+    - name: c005_oracle_bce_nonfirst
+      group: C005 Step Oracle (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/r1_option_b_oracle/scores/r1_bce_nonfirst/end
+    - name: c005_oracle_softmax_1oft
+      group: C005 Step Oracle (LoRA)
+      score_dir: assets/experiments/c005_discriminative_step_lora/r1_option_b_oracle_softmax/scores/r1_softmax_1oft/end
+    - name: c007_softmin_k025_mixed
+      group: C007 Kappa Sweep
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/softmin_kappa_sweep/scores/softmin_k025_mixed/end
+    - name: c007_softmin_k050_mixed
+      group: C007 Kappa Sweep
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/softmin_kappa_sweep/scores/softmin_k050_mixed/end
+    - name: c007_softmin_k200_mixed
+      group: C007 Kappa Sweep
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/softmin_kappa_sweep/scores/softmin_k200_mixed/end
+    - name: c007_softmin_k400_mixed
+      group: C007 Kappa Sweep
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/softmin_kappa_sweep/scores/softmin_k400_mixed/end
+    - name: c007_trimmed_m1_mixed
+      group: C007 Asymmetric
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/asymmetric_y1_mil/scores/trimmed_m1_mixed/end
+    - name: c007_asym_top5_bot5_mixed
+      group: C007 Asymmetric
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/asymmetric_y1_mil/scores/asym_top5_bot5_mixed/end
+    - name: c007_botk_mean_k2_mixed
+      group: C007 Sym Bottom-k
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/symmetric_bottomk_mil/scores/botk_mean_k2_mixed/end
+      optional: true
+    - name: c007_botk_mean_k3_mixed
+      group: C007 Sym Bottom-k
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/symmetric_bottomk_mil/scores/botk_mean_k3_mixed/end
+      optional: true
+    - name: c007_botk_mean_k5_mixed
+      group: C007 Sym Bottom-k
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/symmetric_bottomk_mil/scores/botk_mean_k5_mixed/end
+      optional: true
+    - name: c007_botk_softmin_k2_mixed
+      group: C007 Sym Bottom-k
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/symmetric_bottomk_mil/scores/botk_softmin_k2_mixed/end
+      optional: true
+    - name: c007_botk_softmin_k3_mixed
+      group: C007 Sym Bottom-k
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/symmetric_bottomk_mil/scores/botk_softmin_k3_mixed/end
+      optional: true
+    - name: c007_botk_softmin_k5_mixed
+      group: C007 Sym Bottom-k
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/symmetric_bottomk_mil/scores/botk_softmin_k5_mixed/end
+      optional: true
+    - name: c007_frozen_mlp_L24
+      group: C007 Frozen MLP
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/frozen_layer_mlp_softmin/scores/layer_24_frozen_mlp_softmin/end
+      optional: true
+    - name: c007_frozen_mlp_L28
+      group: C007 Frozen MLP
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/frozen_layer_mlp_softmin/scores/layer_28_frozen_mlp_softmin/end
+      optional: true
+    - name: c007_frozen_mlp_L32
+      group: C007 Frozen MLP
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/frozen_layer_mlp_softmin/scores/layer_32_frozen_mlp_softmin/end
+      optional: true
+    - name: c007_frozen_oracle_L28
+      group: C007 Frozen Oracle
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/frozen_layer_mlp_softmin/scores/layer_28_frozen_mlp_step_oracle/end
+      optional: true
+    - name: c007_frozen_oracle_L32
+      group: C007 Frozen Oracle
+      score_dir: assets/experiments/c007_softmin_temp_and_asym_mil/frozen_layer_mlp_softmin/scores/layer_32_frozen_mlp_step_oracle/end
+      optional: true

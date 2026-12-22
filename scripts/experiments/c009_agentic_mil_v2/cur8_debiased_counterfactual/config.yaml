@@ -1,0 +1,68 @@
+setup:
+  dataset:
+    - agentic_trajectories_v2_curations_v1
+    - agentic_eval_benchmarks_v1
+  model: qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2
+  smoke_data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke
+  train_file: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_debiased_counterfactual.jsonl
+  ledger25_train_file: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_debiased_ledger25.jsonl
+  smoke_train_file: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke/curations/cur4_expanded_web_balanced.jsonl
+  pooling_mode: last_token
+  warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  anchors:
+    cur5_prefix_bt025_exp8: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_botk_mean_k3_prefix_bt025/arm_results.json
+    cur6_uniq_k3_prefbt_exp10: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_uniq_k3_prefbt/arm_results.json
+    cur7_k3_prefbt025_exp11: assets/experiments/c009_agentic_mil_v2/wwhc_web_scale_push/cur7_k3_prefbt025/arm_results.json
+  drop_leading_user_step: true
+  drop_final_answer_turn: false
+  use_canonical_agents: true
+  strip_terminate: true
+  num_epochs: 3
+  batch_size: 16
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  weight_decay: 0.05
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  max_seq_len: 24576
+  eval_every_steps: 0
+  seed: 20261218
+  smoke_train_traces: 8
+  smoke_val_traces: 8
+  smoke_eval_per_split: 4
+  smoke_max_seq_len: 4096
+  arms:
+    # Arm 1: Clean control on cur8 matching Exp 11's exact recipe (isolates pure data gain cur8 vs cur7/cur5/cur6)
+    cur8_k3_prefbt025_ctrl:
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: false
+    # Arm 2: cur8 + interior-only prefix_horizon_bt (H = min(len_p, len_f) - 1, λ=0.50) attacking TE-M1 +5.37 cliff
+    cur8_k3_intbt050:
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.50
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true
+    # Arm 3: cur8 + interior prefix_bt (λ=0.50) + mild logit_l2 (5e-4, NO pass_var!) for calibrated prob_drop
+    cur8_k3_intbt050_l2:
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.50
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true
+      logit_l2_weight: 5.0e-4
+      pass_var_weight: 0.0
+    # Arm 4: cur8 + symmetric 25% Updated-Ledger JSON exposure (ZERO filler!) attacking WW-HC Orch 1/19 bottleneck
+    cur8_ledger25_k3_intbt050:
+      train_file: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_debiased_ledger25.jsonl
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.50
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true

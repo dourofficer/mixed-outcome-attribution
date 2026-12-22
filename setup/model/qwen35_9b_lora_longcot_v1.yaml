@@ -1,0 +1,24 @@
+# Qwen3.5-9B text decoder (Qwen3_5ForCausalLM) in bfloat16 with C005 hybrid LoRA adapters extended to Long-CoT context (8k train / 16k eval).
+name: Qwen3.5-9B bf16 text-only LoRA Long-CoT (8k train / 16k eval)
+model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+fallback_hf_id: Qwen/Qwen3.5-9B
+dtype: bfloat16
+max_seq_len: 8192
+eval_max_seq_len: 16384
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - in_proj_qkv
+    - in_proj_z
+    - in_proj_a
+    - in_proj_b
+    - out_proj
+    - gate_proj
+    - up_proj
+    - down_proj

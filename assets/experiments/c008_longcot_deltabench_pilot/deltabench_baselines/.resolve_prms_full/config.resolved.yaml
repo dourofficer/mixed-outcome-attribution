@@ -1,0 +1,113 @@
+setup:
+  dataset:
+  - id: deltabench_v1
+    sha256: b235052e9e31d3ec5e5bedc7304a0db31026fc78f2b8ae90a549132e832c80f7
+    content:
+      name: DeltaBench v1 Long-CoT Error Localization (4 domains, 1,236 traces)
+      source_repo: OpenStellarTeam/DeltaBench
+      raw_csv: data/deltabench/Deltabench_v1.csv
+      eval_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math/deltabench_v1_eval.jsonl
+      domains:
+      - math
+      - code
+      - Physics&Chemistry&Biology
+      - general
+      num_total_traces: 1236
+      num_error_traces: 1173
+      num_clean_error_step_traces: 1108
+  model:
+  - id: qwen35_9b_lora_longcot_v1
+    sha256: 92fb3713229c111f01e78a3afe985178b484fe4ac58d810eedd2a96ddf5f28fd
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA Long-CoT (8k train / 16k eval)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      fallback_hf_id: Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 8192
+      eval_max_seq_len: 16384
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+  - id: qwen25_math_prm_7b_v1
+    sha256: b0ae7d7c9492916730278d4bff955a87b7c816c306294d85dd6b74d8ac5a86b4
+    content:
+      name: Qwen/Qwen2.5-Math-PRM-7B discriminative PRM
+      model_id: Qwen/Qwen2.5-Math-PRM-7B
+      dtype: bfloat16
+      max_seq_len: 16384
+      step_separator_token: <extra_0>
+      scoring_mode: qwen_prm_step_token
+  - id: skywork_o1_prm_7b_v1
+    sha256: 02bb0a9e2bad3a9783fff48d5000fb89659d433f80a69f1de8d68b0951701cd3
+    content:
+      name: Skywork/Skywork-o1-Open-PRM-Qwen-2.5-7B discriminative PRM
+      model_id: Skywork/Skywork-o1-Open-PRM-Qwen-2.5-7B
+      dtype: bfloat16
+      max_seq_len: 16384
+      scoring_mode: skywork_prm_step_end
+  - id: qwen35_9b_reasoning_critic_v1
+    sha256: d4d101cb8fc3d08f203311d53894852a715f254f1efa5d5af2a64b3864ee95b9
+    content:
+      name: Qwen3.5-9B reasoning section-error critic (DeltaBench)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      fallback_hf_id: Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      enable_thinking: true
+      max_input_tokens: 12288
+      max_new_tokens: 4096
+      temperature: 0.6
+      top_p: 0.95
+  - id: qwen35_27b_reasoning_critic_v1
+    sha256: 3fa271f4ab880441eb5eb660c486b0df1151380a8e68f8f4b14fc06dcca9210e
+    content:
+      name: Qwen3.5-27B reasoning section-error critic (DeltaBench)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-27B
+      fallback_hf_id: Qwen/Qwen3.5-27B
+      dtype: bfloat16
+      enable_thinking: true
+      max_input_tokens: 12288
+      max_new_tokens: 4096
+      temperature: 0.6
+      top_p: 0.95
+  metric:
+    id: deltabench_attribution_v1
+    sha256: 5ab4f60559154babc2c091fbee0ec7ccb943405392c55c572d7ca8bc65ad6025
+    content:
+      name: DeltaBench Section Macro-F1 + Section@1 + secondary Step@1
+      primary_metrics:
+      - section_macro_f1
+      - section_at_1
+      - section_hit_at_1
+      - section_auroc
+      secondary_metrics:
+      - step_at_1
+      - step_auroc
+      zscore_threshold: 1.0
+      slices:
+      - overall
+      - math
+      - code
+      - Physics&Chemistry&Biology
+      - general
+      - has_reflection
+      - no_reflection
+      - has_strategy_shift
+params:
+  c005_softmin_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_best_auroc.pt
+  eval_max_tokens: 24576
+  eval_max_bs: 8
+  smoke_critic_traces: 4

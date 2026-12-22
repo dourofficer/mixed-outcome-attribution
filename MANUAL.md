@@ -1,7 +1,7 @@
 How this project is run
 =======================
 
-This manual is for you, the researcher. The agent has its own rulebook in CLAUDE.md, which says the same things as instructions. Read this once; it takes about ten minutes.
+This manual is for you, the researcher. The agent has its own rulebook in AGENTS.md, which says the same things as instructions. Read this once; it takes about ten minutes.
 
 
 The idea
@@ -129,7 +129,7 @@ Where things live
 -----------------
 
     MANUAL.md        this file
-    CLAUDE.md        the agent's rules
+    AGENTS.md        the agent's rules
     notes/           your own notes. The agent reads or writes here only when you ask.
     papers/          papers you want to keep at hand. The agent reads one only when you ask.
     data/            data shared by all campaigns and experiments, stored once
@@ -240,7 +240,7 @@ Starting a new project from this template
 -----------------------------------------
 
     1. Copy the folder and run "git init" in the copy.
-    2. Replace the placeholders: [RESEARCHER]       your name, in CLAUDE.md, docs/STATE.md and the close skill [PROJECT TOPIC]    in CLAUDE.md and README.md [PROJECT NAME]     in README.md, and the name in pyproject.toml
+    2. Replace the placeholders: [RESEARCHER]       your name, in AGENTS.md, docs/STATE.md and the close skill [PROJECT TOPIC]    in AGENTS.md and README.md [PROJECT NAME]     in README.md, and the name in pyproject.toml
     3. Ask the agent to follow SETUP_GUIDE.md. It installs the environment and checks it with a real forward pass on the GPU. Delete the guide afterwards.
     4. Put your first ideas in docs/ideas/ and start a discussion.
 

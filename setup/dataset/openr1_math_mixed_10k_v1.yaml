@@ -1,0 +1,16 @@
+# Clean, deduplicated 10,000-trace Mixed split (5,000 pass/fail pairs) + 1,000-trace Mixed val split (500 pairs) curated from open-r1/OpenR1-Math-220k (DeepSeek-R1 Long-CoT on NuminaMath 1.5).
+# Outcome hygiene: y=1 requires correctness_math_verify==True; y=0 requires correctness_math_verify==False AND correctness_llama!=True AND finish_reason=='stop'.
+# Token budget: <= 8,192 tokens under Qwen3.5-9B tokenizer; strictly deduplicated against all 1,217 unique DeltaBench questions.
+name: OpenR1-Math-220k Clean Mixed 10k Long-CoT (DeepSeek-R1, 5k pass/fail pairs)
+source_repo: open-r1/OpenR1-Math-220k
+source_config: all
+curated_dir: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math
+train_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math/openr1_math_mixed_10k_train.jsonl
+val_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math/openr1_math_mixed_1k_val.jsonl
+num_train_pairs: 5000
+num_val_pairs: 500
+max_tokens: 8192
+step_delimiter: "\n\n"
+dedup_against:
+  - data/deltabench/Deltabench_v1.csv
+seed: 20261215

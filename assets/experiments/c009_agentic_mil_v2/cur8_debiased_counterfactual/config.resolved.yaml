@@ -1,0 +1,241 @@
+setup:
+  dataset:
+  - id: agentic_trajectories_v2_curations_v1
+    sha256: e61112bb262ba835559d9cf4eb2efb73b940e6528f72eeba4286b3f9b9d2d1d2
+    content:
+      name: Agentic Trajectories v2 Curations (Canonical Mixed Val + 4 Pure-Agentic
+        Train Curations, 0% GAIA/AB Leakage)
+      source: https://huggingface.co/datasets/nguyenthanhdo/trajectories-v2
+      source_sha: 66c8980274a894fbf3448e451a234c8161874afd
+      parquet_url: https://huggingface.co/datasets/nguyenthanhdo/trajectories-v2/resolve/main/data/train-00000-of-00001.parquet
+      outcome: binary task success (is_strict_pass == True vs verified genuine-error
+        fails; zero rollout errors, zero disputed fails, zero near-misses)
+      step_labels: none (outcome-only training)
+      seed: 20261218
+      validation:
+        split_from: strict_mixed_tasks
+        val_fraction: 0.15
+        min_tasks_per_source: 4
+        stratify_by: source
+      curations:
+        cur1_strict_mixed:
+          description: All non-val strict mixed tasks (7 sources, natural timeout
+            mix, strict_pass + keep_fail)
+          mode: strict_mixed
+          include_sources:
+          - dabench
+          - dsqa
+          - fanoutqa
+          - frames
+          - math
+          - taskcraft
+          - webwalkerqa
+          min_scoreable_steps: 2
+          max_timeout_fail_ratio: 1.0
+        cur2_web_aligned_mixed:
+          description: Benchmark-aligned multi-step web/code strict mixed tasks (no
+            2-round math, min 4 scoreable steps, timeout fails capped <= 35%)
+          mode: strict_mixed
+          include_sources:
+          - dabench
+          - dsqa
+          - fanoutqa
+          - frames
+          - taskcraft
+          - webwalkerqa
+          min_scoreable_steps: 4
+          max_timeout_fail_ratio: 0.35
+        cur3_shortcut_free_mixed:
+          description: Anti-shortcut strict mixed tasks with pass/fail sibling length-ratio
+            matching [0.5, 2.0] and timeout fails capped <= 15%
+          mode: length_matched_mixed
+          include_sources:
+          - dabench
+          - dsqa
+          - fanoutqa
+          - frames
+          - math
+          - taskcraft
+          - webwalkerqa
+          min_scoreable_steps: 2
+          length_ratio_min: 0.5
+          length_ratio_max: 2.0
+          max_timeout_fail_ratio: 0.15
+        cur4_expanded_web_balanced:
+          description: High-quantity clean web/code corpus combining strict mixed
+            tasks + dual-judge-agreed unpaired web_hybrid fails paired with source-
+            and length-bin-matched unpaired strict passes (timeout fails capped <=
+            35%)
+          mode: expanded_web_balanced
+          include_sources:
+          - dabench
+          - dsqa
+          - fanoutqa
+          - frames
+          - taskcraft
+          - webwalkerqa
+          unpaired_fail_sources:
+          - dsqa
+          - fanoutqa
+          - frames
+          - taskcraft
+          - webwalkerqa
+          min_scoreable_steps: 4
+          max_timeout_fail_ratio: 0.35
+          length_bins:
+          - 0
+          - 8
+          - 16
+          - 28
+          - 40
+          - 10000
+      alignment:
+        strip_termination_phrases: true
+        canonicalize_agents: true
+        annotate_action_spans: true
+      output_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2
+  - id: agentic_eval_benchmarks_v1
+    sha256: c3f22cc3b6b4c53eba704116a0dcab022233328ec0a1555d54c2967b26573940
+    content:
+      name: Agentic OOD Failure Attribution Benchmarks (Who&When HC, TraceElephant
+        M1 GAIA & AB, MP-Bench M1 GAIA)
+      source: ../failure-attribution-research/data/attribution
+      benchmarks:
+        who_and_when_hc:
+          path: who_and_when/Who&When/Hand-Crafted
+          n_expected: 58
+          label_type: single_step
+        traceelephant_m1_gaia:
+          path: traceelephant/extracted/data/magentic-runs-gaia
+          n_expected: 74
+          label_type: single_step
+        traceelephant_m1_ab:
+          path: traceelephant/extracted/data/magentic-runs-assistant-bench
+          n_expected: 16
+          label_type: single_step
+          note: excludes 1 run with mistake_step == "none"; parses "Step 36" -> 36
+        mp_bench_m1_gaia:
+          path: mp_bench
+          subset: MAST/traces/MagenticOne_GAIA
+          exclude_who_and_when_duplicates: true
+          n_expected_maj2: 88
+          n_expected_union: 100
+          label_type: multi_step_any_hit
+      output_dir: assets/experiments/c006_agentic_m3_pilot/prep_agentic_data/eval
+  model:
+    id: qwen35_9b_lora_longctx_v1
+    sha256: b820ccd713c6bb14985ca7d10722ef38c9ed043241b8c7a339ab5f71894f08e1
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA long-context (16k train / 32k eval)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 16384
+      eval_max_seq_len: 32768
+      step_truncation:
+        mode: head_tail
+        head_ratio: 0.6
+        obs_max_tokens: 512
+        reason_max_tokens: 1024
+        obs_agents:
+        - WebSurfer
+        - ComputerTerminal
+        - FileSurfer
+        - user
+        - human
+        dynamic_shrink_to_fit: true
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+  metric:
+    id: agentic_topk_hit_v1
+    sha256: bf15eb4d48c6461343d8fbc48ed7a3d251b9f61fd2a0c4be932d680052b2cd99
+    content:
+      name: Agentic Top-1 / Top-3 / Top-5 Hit Accuracy (single-step exact & MP-Bench
+        any-hit)
+      ks:
+      - 1
+      - 3
+      - 5
+      single_step_rule: exact match of ground-truth mistake_step in top-k predicted
+        steps
+      multi_step_rule: any-hit (counts as 1 if top-k predicted steps intersect ground-truth
+        error step set)
+      mp_bench_target_sets:
+      - maj2
+      - union
+      readouts:
+      - prob_drop
+      - first_error_post
+      - neg_logit
+params:
+  data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2
+  smoke_data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke
+  train_file: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_debiased_counterfactual.jsonl
+  ledger25_train_file: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_debiased_ledger25.jsonl
+  smoke_train_file: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke/curations/cur4_expanded_web_balanced.jsonl
+  pooling_mode: last_token
+  warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  anchors:
+    cur5_prefix_bt025_exp8: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_botk_mean_k3_prefix_bt025/arm_results.json
+    cur6_uniq_k3_prefbt_exp10: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_uniq_k3_prefbt/arm_results.json
+    cur7_k3_prefbt025_exp11: assets/experiments/c009_agentic_mil_v2/wwhc_web_scale_push/cur7_k3_prefbt025/arm_results.json
+  drop_leading_user_step: true
+  drop_final_answer_turn: false
+  use_canonical_agents: true
+  strip_terminate: true
+  num_epochs: 3
+  batch_size: 16
+  lr_lora: 2.0e-05
+  lr_head: 0.0001
+  weight_decay: 0.05
+  warmup_ratio: 0.1
+  max_grad_norm: 1.0
+  max_seq_len: 24576
+  eval_every_steps: 0
+  seed: 20261218
+  smoke_train_traces: 8
+  smoke_val_traces: 8
+  smoke_eval_per_split: 4
+  smoke_max_seq_len: 4096
+  arms:
+    cur8_k3_prefbt025_ctrl:
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: false
+    cur8_k3_intbt050:
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.5
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true
+    cur8_k3_intbt050_l2:
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.5
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true
+      logit_l2_weight: 0.0005
+      pass_var_weight: 0.0
+    cur8_ledger25_k3_intbt050:
+      train_file: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_debiased_ledger25.jsonl
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.5
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true

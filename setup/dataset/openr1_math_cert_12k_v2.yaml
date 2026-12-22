@@ -1,0 +1,24 @@
+# Ultra-clean, 100% Certified-Gold OpenR1-Math-220k Long-CoT train split (1,600 pairs = 3,200 traces: ~80% pure Mixed + ~20% exact source/length-matched Certified-Gold Disjoint) + 400 pure Mixed val pairs (800 traces).
+# Gold Certification: EVERY problem must have at least one DeepSeek-R1 rollout independently passing math_verify (any(correctness_math_verify == True)), eliminating OCR/synthetic broken-gold false negatives (~75% in uncertified single-rollout pools).
+# Trace format: inner <think>...</think> paragraphs only (stripped of <think>/<\/think> tags and post-<\/think> polished summary), matching DeltaBench v1 directly.
+# Outcome hygiene: single-part non-MCQ non-boolean non-image math problems with cleanly parseable single final \boxed{} agreeing between inner thinking and post-<\/think>; y=1 verified by math_verify & answers_match_v2; y=0 strictly rejected under math_verify + llama!=True + answers_match_v2 + degree/radian/percent/rounding/dummy-var/trig-log equivalence guards.
+# Token budget: 128 <= tokens <= 12,288 under Qwen3.5-9B tokenizer; >= 4 paragraphs; exact + 13-gram dedup against all 1,236 DeltaBench v1 prompts and between train and val.
+name: OpenR1-Math-220k Certified-Gold Clean 12k Long-CoT v2 (DeepSeek-R1, think-only)
+source_repo: open-r1/OpenR1-Math-220k
+source_config: all
+openr1_parquet_dir: data/openr1_math_220k_all/all
+curated_dir: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math_v2
+train_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math_v2/openr1_math_cert_12k_train.jsonl
+val_jsonl: assets/experiments/c008_longcot_deltabench_pilot/data_curation_openr1_math_v2/openr1_math_cert_12k_val.jsonl
+num_train_pairs: 1600
+num_val_pairs: 400
+min_tokens: 128
+max_tokens: 12288
+min_steps: 4
+disjoint_max_tok_diff: 350
+disjoint_max_step_diff: 15
+step_delimiter: "\n\n"
+trace_mode: think_only
+dedup_against:
+  - data/deltabench/Deltabench_v1.csv
+seed: 20261215

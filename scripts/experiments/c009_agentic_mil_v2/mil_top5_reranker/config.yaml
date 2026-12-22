@@ -1,0 +1,69 @@
+setup:
+  dataset:
+    - agentic_eval_benchmarks_v1
+  model: qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  eval_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/eval
+  attr_root: data/attribution
+  max_prompt_tokens: 24576
+  max_new_tokens: 256
+  smoke_per_split: 3
+  arms:
+    # Arm 1: Zero-shot full-trace Qwen3.5-9B critic (no MIL shortlist) across all 4 OOD splits
+    zeroshot_full_critic:
+      mode: zeroshot_full_critic
+      strip_next_speaker: false
+      enable_thinking: false
+    # Arm 2: Single best outcome-only MIL Top-5 shortlist (raw untouched WW-HC via same_role_drop + TE-M1/MP-Bench via logit_drop)
+    mil_top5_single_raw:
+      mode: mil_top5_rerank
+      topk: 5
+      strip_next_speaker: false
+      enable_thinking: false
+      show_mil_order: false
+      readout:
+        who_and_when_hc: same_role_drop
+        traceelephant_m1_gaia: logit_drop
+        traceelephant_m1_ab: logit_drop
+        mp_bench_m1_gaia: logit_drop
+      score_sources:
+        - dir: assets/experiments/c009_agentic_mil_v2/recipe_confirm_and_opt/cur4_botk_mean_k3/scores
+          ckpt: ckpt_best_val
+          weight: 1.0
+    # Arm 3: Pre-stripped "Next speaker" WW-HC (true pre-encoding strip) + TE-M1/MP-Bench MIL Top-5 shortlist
+    mil_top5_single_prestrip:
+      mode: mil_top5_rerank
+      topk: 5
+      strip_next_speaker: true
+      enable_thinking: false
+      show_mil_order: false
+      splits:
+        - who_and_when_hc
+      readout:
+        who_and_when_hc: logit_drop
+      score_sources:
+        - dir: assets/experiments/c009_agentic_mil_v2/recipe_confirm_and_opt/cur4_botk_mean_k3/scores
+          ckpt: ckpt_best_val
+          override_split_files:
+            who_and_when_hc: assets/experiments/c009_agentic_mil_v2/mil_top5_reranker/prestrip_scores/single_best_who_and_when_hc.jsonl
+          weight: 1.0
+    # Arm 4: 2-model MIL ensemble Top-5 shortlist (untouched raw WW-HC + TE-M1 + MP-Bench)
+    mil_top5_ensemble_raw:
+      mode: mil_top5_rerank
+      topk: 5
+      strip_next_speaker: false
+      enable_thinking: false
+      show_mil_order: false
+      readout:
+        who_and_when_hc: same_role_drop
+        traceelephant_m1_gaia: logit_drop
+        traceelephant_m1_ab: logit_drop
+        mp_bench_m1_gaia: logit_drop
+      score_sources:
+        - dir: assets/experiments/c009_agentic_mil_v2/recipe_confirm_and_opt/cur4_botk_mean_k3/scores
+          ckpt: ckpt_best_val
+          weight: 1.0
+        - dir: assets/experiments/c009_agentic_mil_v2/wwhc_format_align/v02_aug50_botk_mean_k3/scores
+          ckpt: ckpt_end
+          weight: 1.0

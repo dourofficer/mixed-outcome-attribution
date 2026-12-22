@@ -1,0 +1,67 @@
+setup:
+  dataset:
+    - agentic_trajectories_v2_curations_v1
+    - agentic_eval_benchmarks_v1
+  model: qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2
+  smoke_data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke
+  train_file: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_clean_solvable_amplified.jsonl
+  smoke_train_file: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke/curations/cur4_expanded_web_balanced.jsonl
+  pooling_mode: last_token
+  warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  anchors:
+    cur4_botk_mean_k3_exp5: assets/experiments/c009_agentic_mil_v2/recipe_confirm_and_opt/cur4_botk_mean_k3/arm_results.json
+    cur5_prefix_bt025_exp8: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_botk_mean_k3_prefix_bt025/arm_results.json
+  drop_leading_user_step: true
+  drop_final_answer_turn: false
+  use_canonical_agents: true
+  strip_terminate: true
+  num_epochs: 3
+  batch_size: 16
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  weight_decay: 0.05
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  eval_every_steps: 0
+  seed: 20261218
+  smoke_train_traces: 8
+  smoke_val_traces: 8
+  smoke_eval_per_split: 4
+  smoke_max_seq_len: 4096
+  arms:
+    # Arm 1: Pure bad-data removal + benchmark-aligned cur6 (unique_cur6, 2,776 traces, 47.9% mixed) + winning prefix_horizon_bt
+    cur6_uniq_k3_prefbt:
+      train_file: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_clean_solvable_balanced.jsonl
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+    # Arm 2: + 2x matched solvable-mixed good-data amplification (amplified_cur6, 3,758 traces, 61.5% mixed)
+    cur6_amp_k3_prefbt:
+      train_file: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_clean_solvable_amplified.jsonl
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+    # Arm 3: + Anti-saturation logit_l2 (2e-3) + within-pass variance flattening pass_var (0.05) to sharpen prob_drop & neg_logit
+    cur6_amp_k3_prefbt_calreg:
+      train_file: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_clean_solvable_amplified.jsonl
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      logit_l2_weight: 2.0e-3
+      pass_var_weight: 0.05
+    # Arm 4: + Anti-terminal-shortcut (drop_final_answer_turn=true) alongside calreg + prefix_horizon_bt
+    cur6_amp_k3_prefbt_calreg_nofinal:
+      train_file: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_clean_solvable_amplified.jsonl
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      logit_l2_weight: 2.0e-3
+      pass_var_weight: 0.05
+      drop_final_answer_turn: true

@@ -11,6 +11,7 @@ Supports dynamic GPU slot packing on N reserved GPUs:
 """
 import argparse
 from datetime import datetime
+import fcntl
 import getpass
 import json
 import os
@@ -24,6 +25,7 @@ import time
 import uuid
 
 DEFAULT_BASE_DIR = Path.home() / '.cache' / 'gpu-runs'
+DEFAULT_TIME_LIMIT = '5-00:00:00'
 POLL_INTERVAL_SEC = 2.0
 
 
@@ -127,12 +129,34 @@ def get_running_gpu_count(user):
     return total
 
 
+def update_current_link(base_dir, session_dir):
+    """Atomically point <base_dir>/current to session_dir."""
+    base_dir = Path(base_dir)
+    current = base_dir / 'current'
+    tmp_link = base_dir / f'.current.{uuid.uuid4().hex[:8]}'
+    os.symlink(str(session_dir), tmp_link)
+    os.replace(tmp_link, current)
+
+
+def locate_submit_script(session_dir, explicit_path=None):
+    sub = read_json(Path(session_dir) / 'submission.json', {}) or {}
+    for cand in (
+        Path(explicit_path) if explicit_path else None,
+        Path(sub['script_origin']) / 'submit_gpu_session.py' if sub.get('script_origin') else None,
+        Path(os.environ['SESSION_SCRIPT_ORIGIN']) / 'submit_gpu_session.py' if os.environ.get('SESSION_SCRIPT_ORIGIN') else None,
+        Path(__file__).resolve().with_name('submit_gpu_session.py'),
+    ):
+        if cand is not None and cand.is_file():
+            return cand
+    return None
+
+
 def get_slurm_job_info(job_id):
     if not job_id or not shutil.which('squeue'):
         return None
     try:
         out = sp.check_output(
-            ['squeue', '-j', str(job_id), '-h', '-o', '%i|%T|%M|%N|%P|%R'],
+            ['squeue', '-j', str(job_id), '-h', '-o', '%i|%T|%M|%l|%L|%N|%P|%R'],
             text=True,
             timeout=15,
         ).strip()
@@ -140,14 +164,196 @@ def get_slurm_job_info(job_id):
         return None
     if not out:
         return {'job_id': str(job_id), 'state': 'NOT_IN_QUEUE'}
-    parts = out.splitlines()[0].split('|', 5)
+    parts = out.splitlines()[0].split('|', 7)
+    if len(parts) >= 8:
+        return {
+            'job_id': parts[0],
+            'state': parts[1],
+            'elapsed': parts[2],
+            'time_limit': parts[3],
+            'time_left': parts[4],
+            'node': parts[5],
+            'partition': parts[6],
+            'reason': parts[7],
+        }
     return {
         'job_id': parts[0],
-        'state': parts[1],
-        'elapsed': parts[2],
-        'node': parts[3],
-        'partition': parts[4],
-        'reason': parts[5],
+        'state': parts[1] if len(parts) > 1 else 'UNKNOWN',
+        'elapsed': parts[2] if len(parts) > 2 else '',
+        'time_limit': '',
+        'time_left': '',
+        'node': parts[3] if len(parts) > 3 else '',
+        'partition': parts[4] if len(parts) > 4 else '',
+        'reason': parts[5] if len(parts) > 5 else '',
+    }
+
+
+def is_slurm_info_live(info):
+    """Return True if PENDING/RUNNING/CONFIGURING, False if not in queue/finished, None if unknown."""
+    if info is None:
+        return None
+    state = (info.get('state') or '').upper()
+    return state in ('PENDING', 'RUNNING', 'CONFIGURING')
+
+
+def cancel_slurm_job(job_id):
+    """Best-effort scancel for job_id; returns (ok, error_message_or_none)."""
+    if not job_id:
+        return False, 'no_job_id'
+    if not shutil.which('scancel'):
+        return False, 'scancel_not_found'
+    proc = sp.run(['scancel', str(job_id)], text=True, capture_output=True, timeout=20)
+    if proc.returncode == 0:
+        return True, None
+    err = (proc.stderr or proc.stdout or f'rc={proc.returncode}').strip()
+    return False, err
+
+
+def ensure_standby(session_dir, submit_script=None, force=False):
+    """Ensure session_dir has a single live pending standby job (--dependency=afterany:<job_id>)."""
+    session_dir = Path(session_dir).expanduser().resolve()
+    lock_path = session_dir / '.standby.lock'
+    with lock_path.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+
+        if (session_dir / '.drain').exists():
+            return {'action': 'skipped', 'reason': 'draining'}
+
+        sub = read_json(session_dir / 'submission.json', {}) or {}
+        job_id = sub.get('job_id') or os.environ.get('SLURM_JOB_ID')
+        if not job_id:
+            return {'action': 'skipped', 'reason': 'no_job_id'}
+
+        standby_enabled = bool(sub.get('standby_enabled', True))
+        if not standby_enabled and not force:
+            return {'action': 'skipped', 'reason': 'standby_disabled'}
+
+        existing = read_json(session_dir / 'standby.json')
+        if existing and existing.get('job_id'):
+            info = get_slurm_job_info(existing['job_id'])
+            live = is_slurm_info_live(info)
+            if live is True:
+                return {
+                    'action': 'reused',
+                    'job_id': str(existing['job_id']),
+                    'directory': existing.get('directory'),
+                    'after_job': str(job_id),
+                    'slurm': info,
+                }
+            if live is None:
+                return {'action': 'skipped', 'reason': 'slurm_unavailable'}
+
+        if not shutil.which('sbatch') or not shutil.which('squeue'):
+            return {'action': 'skipped', 'reason': 'slurm_unavailable'}
+
+        origin = locate_submit_script(session_dir, submit_script)
+        if origin is None:
+            return {'action': 'error', 'reason': 'submit_script_not_found'}
+
+        cmd = [
+            sys.executable, str(origin),
+            '--gpus', str(sub.get('gpus', 4)),
+            '--model', str(sub.get('model', 'H100')),
+            '--time', str(sub.get('time_limit') or DEFAULT_TIME_LIMIT),
+            '--idle-seconds', str(sub.get('idle_seconds', 0)),
+            '--max-quota', str(sub.get('max_quota', 5)),
+            '--base-dir', str(sub.get('base_dir') or session_dir.parent),
+            '--after', str(job_id),
+            '--force-new',
+            '--is-standby',
+            '--predecessor-dir', str(session_dir),
+            '--no-update-current',
+        ]
+        if sub.get('partitions'):
+            cmd.extend(['--partition', str(sub['partitions'])])
+        if sub.get('node'):
+            cmd.extend(['--node', str(sub['node'])])
+        if sub.get('exclude'):
+            cmd.extend(['--exclude', str(sub['exclude'])])
+        if sub.get('cpus') is not None:
+            cmd.extend(['--cpus', str(sub['cpus'])])
+        if sub.get('memory'):
+            cmd.extend(['--mem', str(sub['memory'])])
+
+        try:
+            out = sp.check_output(cmd, text=True, stderr=sp.PIPE, timeout=45)
+        except sp.CalledProcessError as exc:
+            err = (exc.stderr or exc.output or str(exc)).strip()
+            return {'action': 'error', 'reason': f'sbatch_failed: {err}'}
+        except (OSError, sp.SubprocessError) as exc:
+            return {'action': 'error', 'reason': f'sbatch_failed: {exc}'}
+
+        new_sub = json.loads(out)
+        new_dir = Path(new_sub['directory'])
+        src_fb = session_dir / 'fallback.json'
+        if src_fb.is_file() and not (new_dir / 'fallback.json').exists():
+            shutil.copy2(src_fb, new_dir / 'fallback.json')
+
+        standby_info = {
+            'job_id': str(new_sub['job_id']),
+            'directory': str(new_dir),
+            'after_job': str(job_id),
+            'time_limit': new_sub.get('time_limit') or sub.get('time_limit') or DEFAULT_TIME_LIMIT,
+            'created_at': now_iso(),
+        }
+        atomic_write_json(session_dir / 'standby.json', standby_info)
+        return {'action': 'created', **standby_info}
+
+
+def promote_standby_on_start(session_dir, sub):
+    """When a pending standby session starts running, promote current and migrate predecessor state."""
+    session_dir = Path(session_dir).expanduser().resolve()
+    base_dir = Path(sub.get('base_dir') or session_dir.parent).expanduser().resolve()
+    pred_raw = sub.get('predecessor_dir')
+    pred_dir = Path(pred_raw).expanduser().resolve() if pred_raw else None
+
+    promoted = False
+    current_link = base_dir / 'current'
+    should_promote = False
+    if not current_link.exists() and not current_link.is_symlink():
+        should_promote = True
+    elif current_link.is_symlink():
+        try:
+            target = current_link.resolve()
+        except OSError:
+            target = None
+        if target is None or not target.is_dir() or (pred_dir is not None and target == pred_dir):
+            should_promote = True
+    if should_promote:
+        update_current_link(base_dir, session_dir)
+        promoted = True
+
+    migrated = []
+    synced_fallback = False
+    if pred_dir and pred_dir.is_dir() and pred_dir != session_dir:
+        pred_queue = pred_dir / 'queue'
+        cur_queue = session_dir / 'queue'
+        cur_queue.mkdir(parents=True, exist_ok=True)
+        if pred_queue.is_dir():
+            for qfile in sorted(pred_queue.glob('*.json')):
+                dest = cur_queue / qfile.name
+                if not dest.exists():
+                    try:
+                        os.replace(qfile, dest)
+                        migrated.append(qfile.stem)
+                    except OSError:
+                        pass
+
+        pred_fb = pred_dir / 'fallback.json'
+        pred_cleared = pred_dir / '.fallback_cleared'
+        cur_fb = session_dir / 'fallback.json'
+        if pred_cleared.is_file() and (not cur_fb.is_file() or pred_cleared.stat().st_mtime >= cur_fb.stat().st_mtime):
+            if cur_fb.is_file():
+                cur_fb.unlink()
+                synced_fallback = True
+        elif pred_fb.is_file() and (not cur_fb.is_file() or pred_fb.stat().st_mtime > cur_fb.stat().st_mtime):
+            shutil.copy2(pred_fb, cur_fb)
+            synced_fallback = True
+
+    return {
+        'promoted_current': promoted,
+        'migrated_queue_items': migrated,
+        'synced_fallback': synced_fallback,
     }
 
 
@@ -310,13 +516,17 @@ def cmd_run(args):
     signal.signal(signal.SIGINT, handle_signal)
 
     user = getpass.getuser()
-    job_id = os.environ.get('SLURM_JOB_ID') or (read_json(session_dir / 'submission.json', {}) or {}).get('job_id')
+    sub = read_json(session_dir / 'submission.json', {}) or {}
+    job_id = os.environ.get('SLURM_JOB_ID') or sub.get('job_id')
     node = os.uname().nodename
     all_gpus = discover_allocated_gpus()
     total_gpus = len(all_gpus)
     idle_seconds = int(os.environ.get('SESSION_IDLE_SECONDS', '0'))
     max_quota = int(os.environ.get('SESSION_MAX_QUOTA', '5'))
-    gpu_model = os.environ.get('SESSION_GPU_MODEL', 'unknown')
+    gpu_model = os.environ.get('SESSION_GPU_MODEL', sub.get('model', 'unknown'))
+    time_limit = os.environ.get('SESSION_TIME_LIMIT') or sub.get('time_limit') or DEFAULT_TIME_LIMIT
+    is_standby = bool(sub.get('is_standby', os.environ.get('SESSION_IS_STANDBY') == '1'))
+    standby_enabled = bool(sub.get('standby_enabled', os.environ.get('SESSION_STANDBY_ENABLED', '1') != '0'))
     started_at = now_iso()
     started_mono = time.monotonic()
 
@@ -328,6 +538,11 @@ def cmd_run(args):
         'cuda_visible_devices': ','.join(all_gpus),
         'gpu_count': total_gpus,
         'gpu_model': gpu_model,
+        'time_limit': time_limit,
+        'is_standby': is_standby,
+        'standby_enabled': standby_enabled,
+        'standby_job_id': (read_json(session_dir / 'standby.json') or {}).get('job_id'),
+        'standby_warning': None,
         'max_quota': max_quota,
         'idle_seconds': idle_seconds,
         'started_at': started_at,
@@ -356,6 +571,30 @@ def cmd_run(args):
             state.update({'state': 'aborted_quota', 'error': msg, 'last_heartbeat': now_iso()})
             atomic_write_json(session_dir / 'state.json', state)
             return 2
+
+    if is_standby:
+        promo = promote_standby_on_start(session_dir, sub)
+        print(
+            f'[{now_iso()}] Standby takeover active: promoted_current={promo["promoted_current"]} '
+            f'migrated_queue={len(promo["migrated_queue_items"])} synced_fallback={promo["synced_fallback"]}',
+            flush=True,
+        )
+        if standby_enabled and not args.skip_standby_chain and not (session_dir / '.drain').exists():
+            sb_res = ensure_standby(session_dir)
+            if sb_res.get('action') in ('created', 'reused'):
+                state['standby_job_id'] = sb_res.get('job_id')
+                state['standby_warning'] = None
+                print(
+                    f'[{now_iso()}] Chained standby job {sb_res.get("job_id")} ({sb_res.get("action")})',
+                    flush=True,
+                )
+            elif sb_res.get('action') == 'error':
+                state['standby_warning'] = (
+                    f'Auto-chain standby failed ({sb_res.get("reason")}); '
+                    f'run "gpu_session.py ensure-standby" or "add" on the login node.'
+                )
+                print(f'[{now_iso()}] WARNING: {state["standby_warning"]}', file=sys.stderr, flush=True)
+        atomic_write_json(session_dir / 'state.json', state)
 
     active_jobs = {}       # item_id -> active dict
     fallback_workers = {}  # gpu_id -> {'proc': Popen, 'log_fh': fh|None}
@@ -411,6 +650,7 @@ def cmd_run(args):
             }
             for iid, a in active_jobs.items()
         ]
+        sb_meta = read_json(session_dir / 'standby.json') or {}
         state.update({
             'state': status_label,
             'active_items': active_summary,
@@ -419,6 +659,7 @@ def cmd_run(args):
             'fallback_active': bool(fallback_workers),
             'fallback_gpus': fb_gpu_list,
             'fallback_pids': {g: fallback_workers[g]['proc'].pid for g in fb_gpu_list},
+            'standby_job_id': sb_meta.get('job_id') or state.get('standby_job_id'),
             'session_age_hours': round((time.monotonic() - started_mono) / 3600.0, 2),
             'last_heartbeat': now_iso(),
         })
@@ -625,6 +866,11 @@ def cmd_add(args):
     queue_dir = session_dir / 'queue'
     queue_dir.mkdir(parents=True, exist_ok=True)
     atomic_write_json(queue_dir / f'{item_id}.json', spec)
+
+    standby_res = None
+    if not getattr(args, 'no_ensure_standby', False):
+        standby_res = ensure_standby(session_dir)
+
     out = {
         'queued': True,
         'item_id': item_id,
@@ -633,6 +879,7 @@ def cmd_add(args):
         'script': str(script_path),
         'cwd': str(cwd_path),
         'log_path': str(session_dir / 'runs' / item_id / 'output.log'),
+        'standby': standby_res,
     }
     print(json.dumps(out, indent=2))
     return 0
@@ -653,8 +900,26 @@ def cmd_set_fallback(args):
         'restart_delay_sec': args.restart_delay,
         'updated_at': now_iso(),
     }
+    cleared_marker = session_dir / '.fallback_cleared'
+    if cleared_marker.exists():
+        cleared_marker.unlink()
     atomic_write_json(session_dir / 'fallback.json', cfg)
-    print(json.dumps({'fallback_set': True, 'session_dir': str(session_dir), **cfg}, indent=2))
+
+    synced_standby = False
+    sb = read_json(session_dir / 'standby.json') or {}
+    if sb.get('directory') and Path(sb['directory']).is_dir():
+        sb_dir = Path(sb['directory'])
+        if (sb_dir / '.fallback_cleared').exists():
+            (sb_dir / '.fallback_cleared').unlink()
+        atomic_write_json(sb_dir / 'fallback.json', cfg)
+        synced_standby = True
+
+    print(json.dumps({
+        'fallback_set': True,
+        'session_dir': str(session_dir),
+        'synced_standby': synced_standby,
+        **cfg,
+    }, indent=2))
     return 0
 
 
@@ -664,7 +929,23 @@ def cmd_clear_fallback(args):
     removed = fb_file.exists()
     if removed:
         fb_file.unlink()
-    print(json.dumps({'fallback_cleared': removed, 'session_dir': str(session_dir)}, indent=2))
+    (session_dir / '.fallback_cleared').write_text(now_iso() + '\n')
+
+    synced_standby = False
+    sb = read_json(session_dir / 'standby.json') or {}
+    if sb.get('directory') and Path(sb['directory']).is_dir():
+        sb_dir = Path(sb['directory'])
+        sb_fb = sb_dir / 'fallback.json'
+        if sb_fb.exists():
+            sb_fb.unlink()
+        (sb_dir / '.fallback_cleared').write_text(now_iso() + '\n')
+        synced_standby = True
+
+    print(json.dumps({
+        'fallback_cleared': removed,
+        'session_dir': str(session_dir),
+        'synced_standby': synced_standby,
+    }, indent=2))
     return 0
 
 
@@ -680,9 +961,26 @@ def cmd_cancel_item(args):
 
 def cmd_drain(args):
     session_dir = resolve_session_dir(args.session_dir, args.base_dir)
+    sb = read_json(session_dir / 'standby.json') or {}
+    sb_job = sb.get('job_id')
+    cancelled_standby = None
+    kept_standby = None
+    if sb_job:
+        if getattr(args, 'keep_standby', False):
+            kept_standby = str(sb_job)
+        else:
+            ok, _err = cancel_slurm_job(sb_job)
+            if ok:
+                cancelled_standby = str(sb_job)
     drain_file = session_dir / '.drain'
     drain_file.write_text(now_iso() + '\n')
-    print(json.dumps({'draining': True, 'session_dir': str(session_dir), 'sentinel': str(drain_file)}, indent=2))
+    print(json.dumps({
+        'draining': True,
+        'session_dir': str(session_dir),
+        'sentinel': str(drain_file),
+        'cancelled_standby_job_id': cancelled_standby,
+        'kept_standby_job_id': kept_standby,
+    }, indent=2))
     return 0
 
 
@@ -692,9 +990,36 @@ def cmd_stop(args):
     job_id = sub.get('job_id')
     if not job_id:
         raise RuntimeError(f'No job_id found in {session_dir / "submission.json"}')
+
+    # Cancel the pending standby FIRST so cancelling the active job does not immediately trigger it.
+    sb = read_json(session_dir / 'standby.json') or {}
+    sb_job = sb.get('job_id')
+    cancelled_standby = None
+    kept_standby = None
+    if sb_job:
+        if getattr(args, 'keep_standby', False):
+            kept_standby = str(sb_job)
+        else:
+            ok, _err = cancel_slurm_job(sb_job)
+            if ok:
+                cancelled_standby = str(sb_job)
+
     sp.check_call(['scancel', str(job_id)], timeout=20)
-    print(json.dumps({'stopped': True, 'job_id': str(job_id), 'session_dir': str(session_dir)}, indent=2))
+    print(json.dumps({
+        'stopped': True,
+        'job_id': str(job_id),
+        'session_dir': str(session_dir),
+        'cancelled_standby_job_id': cancelled_standby,
+        'kept_standby_job_id': kept_standby,
+    }, indent=2))
     return 0
+
+
+def cmd_ensure_standby(args):
+    session_dir = resolve_session_dir(args.session_dir, args.base_dir)
+    res = ensure_standby(session_dir, submit_script=args.submit_script, force=args.force)
+    print(json.dumps({'session_dir': str(session_dir), **res}, indent=2))
+    return 0 if res.get('action') != 'error' else 1
 
 
 def cmd_rotate(args):
@@ -704,73 +1029,107 @@ def cmd_rotate(args):
     if not old_job:
         raise RuntimeError(f'No job_id recorded in {old_dir / "submission.json"}')
 
-    origin = None
-    for cand in (
-        Path(args.submit_script) if args.submit_script else None,
-        Path(old_sub['script_origin']) / 'submit_gpu_session.py' if old_sub.get('script_origin') else None,
-        Path(os.environ['SESSION_SCRIPT_ORIGIN']) / 'submit_gpu_session.py' if os.environ.get('SESSION_SCRIPT_ORIGIN') else None,
-        Path(__file__).resolve().with_name('submit_gpu_session.py'),
-    ):
-        if cand is not None and cand.is_file():
-            origin = cand
-            break
-    if origin is None:
-        raise FileNotFoundError(
-            'Cannot locate submit_gpu_session.py. Pass --submit-script /path/to/submit_gpu_session.py'
+    base_dir = Path(old_sub.get('base_dir') or str(old_dir.parent)).expanduser().resolve()
+    spec_changed = any(
+        val is not None
+        for val in (
+            args.gpus, args.model, args.partition, args.node, args.exclude,
+            args.cpus, args.mem, args.time_limit, args.days, args.idle_seconds, args.max_quota,
         )
+    )
 
-    (old_dir / '.drain').write_text(now_iso() + '\n')
+    existing_sb = read_json(old_dir / 'standby.json') or {}
+    existing_sb_job = existing_sb.get('job_id')
+    existing_sb_dir = Path(existing_sb['directory']) if existing_sb.get('directory') else None
+    existing_sb_live = is_slurm_info_live(get_slurm_job_info(existing_sb_job)) if existing_sb_job else False
 
-    gpus = args.gpus if args.gpus is not None else old_sub.get('gpus', 4)
-    model = args.model or old_sub.get('model', 'H100')
-    partitions = args.partition or old_sub.get('partitions')
-    cpus = args.cpus if args.cpus is not None else old_sub.get('cpus')
-    mem = args.mem or old_sub.get('memory')
-    idle_seconds = args.idle_seconds if args.idle_seconds is not None else old_sub.get('idle_seconds', 0)
-    max_quota = args.max_quota if args.max_quota is not None else old_sub.get('max_quota', 5)
-    base_dir = old_sub.get('base_dir') or str(old_dir.parent)
+    if not spec_changed and existing_sb_live is True and existing_sb_dir and existing_sb_dir.is_dir():
+        (old_dir / '.drain').write_text(now_iso() + '\n')
+        new_dir = existing_sb_dir
+        new_job_id = str(existing_sb_job)
+        reused_standby = True
+        update_current_link(base_dir, new_dir)
+    else:
+        if existing_sb_job and existing_sb_live is True:
+            cancel_slurm_job(existing_sb_job)
 
-    cmd = [
-        sys.executable, str(origin),
-        '--gpus', str(gpus),
-        '--model', str(model),
-        '--idle-seconds', str(idle_seconds),
-        '--max-quota', str(max_quota),
-        '--base-dir', str(base_dir),
-        '--after', str(old_job),
-        '--force-new',
-    ]
-    if partitions:
-        cmd.extend(['--partition', str(partitions)])
-    if args.node:
-        cmd.extend(['--node', str(args.node)])
-    if args.exclude:
-        cmd.extend(['--exclude', str(args.exclude)])
-    if cpus is not None:
-        cmd.extend(['--cpus', str(cpus)])
-    if mem:
-        cmd.extend(['--mem', str(mem)])
+        origin = locate_submit_script(old_dir, args.submit_script)
+        if origin is None:
+            raise FileNotFoundError(
+                'Cannot locate submit_gpu_session.py. Pass --submit-script /path/to/submit_gpu_session.py'
+            )
 
-    out = sp.check_output(cmd, text=True, timeout=45)
-    new_sub = json.loads(out)
-    new_dir = Path(new_sub['directory'])
+        (old_dir / '.drain').write_text(now_iso() + '\n')
+
+        gpus = args.gpus if args.gpus is not None else old_sub.get('gpus', 4)
+        model = args.model or old_sub.get('model', 'H100')
+        partitions = args.partition or old_sub.get('partitions')
+        cpus = args.cpus if args.cpus is not None else old_sub.get('cpus')
+        mem = args.mem or old_sub.get('memory')
+        time_limit = args.time_limit or old_sub.get('time_limit') or DEFAULT_TIME_LIMIT
+        idle_seconds = args.idle_seconds if args.idle_seconds is not None else old_sub.get('idle_seconds', 0)
+        max_quota = args.max_quota if args.max_quota is not None else old_sub.get('max_quota', 5)
+
+        cmd = [
+            sys.executable, str(origin),
+            '--gpus', str(gpus),
+            '--model', str(model),
+            '--time', str(time_limit),
+            '--idle-seconds', str(idle_seconds),
+            '--max-quota', str(max_quota),
+            '--base-dir', str(base_dir),
+            '--after', str(old_job),
+            '--force-new',
+            '--is-standby',
+            '--predecessor-dir', str(old_dir),
+        ]
+        if args.days is not None:
+            cmd.extend(['--days', str(args.days)])
+        if old_sub.get('standby_enabled') is False:
+            cmd.append('--no-standby')
+        if partitions:
+            cmd.extend(['--partition', str(partitions)])
+        if args.node:
+            cmd.extend(['--node', str(args.node)])
+        if args.exclude:
+            cmd.extend(['--exclude', str(args.exclude)])
+        if cpus is not None:
+            cmd.extend(['--cpus', str(cpus)])
+        if mem:
+            cmd.extend(['--mem', str(mem)])
+
+        out = sp.check_output(cmd, text=True, timeout=45)
+        new_sub = json.loads(out)
+        new_dir = Path(new_sub['directory'])
+        new_job_id = str(new_sub['job_id'])
+        reused_standby = False
+        update_current_link(base_dir, new_dir)
+        atomic_write_json(old_dir / 'standby.json', {
+            'job_id': new_job_id,
+            'directory': str(new_dir),
+            'after_job': str(old_job),
+            'time_limit': new_sub.get('time_limit') or time_limit,
+            'created_at': now_iso(),
+        })
 
     migrated = []
     old_queue = old_dir / 'queue'
     new_queue = new_dir / 'queue'
+    new_queue.mkdir(parents=True, exist_ok=True)
     if old_queue.is_dir():
         for qfile in sorted(old_queue.glob('*.json')):
             os.replace(qfile, new_queue / qfile.name)
             migrated.append(qfile.stem)
     old_fb = old_dir / 'fallback.json'
-    if old_fb.is_file() and not (new_dir / 'fallback.json').exists():
+    if old_fb.is_file():
         shutil.copy2(old_fb, new_dir / 'fallback.json')
 
     print(json.dumps({
         'rotated': True,
+        'reused_standby': reused_standby,
         'old_job_id': str(old_job),
         'old_directory': str(old_dir),
-        'new_job_id': str(new_sub['job_id']),
+        'new_job_id': new_job_id,
         'new_directory': str(new_dir),
         'migrated_queue_items': migrated,
     }, indent=2))
@@ -782,8 +1141,10 @@ def cmd_status(args):
     sub = read_json(session_dir / 'submission.json', {}) or {}
     state = read_json(session_dir / 'state.json', {}) or {}
     fb = read_json(session_dir / 'fallback.json')
+    sb = read_json(session_dir / 'standby.json')
     job_id = sub.get('job_id') or state.get('job_id')
     slurm = get_slurm_job_info(job_id)
+    sb_slurm = get_slurm_job_info(sb['job_id']) if sb and sb.get('job_id') else None
 
     queue_items = []
     qdir = session_dir / 'queue'
@@ -808,7 +1169,8 @@ def cmd_status(args):
                     runs.append(res)
 
     warnings = []
-    if (session_dir / '.drain').exists():
+    draining = (session_dir / '.drain').exists()
+    if draining:
         warnings.append('Session is draining (.drain present).')
     if state.get('state') == 'idle' and not fb:
         idle_min = (state.get('idle_elapsed_sec') or 0) / 60.0
@@ -817,20 +1179,34 @@ def cmd_status(args):
                 f'GPUs have been idle for {idle_min:.1f} min with no fallback task; '
                 f'queue an experiment, configure a useful fallback, or drain/stop to avoid admin termination.'
             )
-    age_h = state.get('session_age_hours') or 0
-    if age_h >= 24:
-        warnings.append(f'Session age is {age_h:.1f}h; consider rotating soon between experiments.')
+    standby_enabled = bool(sub.get('standby_enabled', True))
+    if standby_enabled and not draining and is_slurm_info_live(slurm) is True:
+        if not sb or is_slurm_info_live(sb_slurm) is False:
+            warnings.append(
+                'No live pending standby job attached; run "gpu_session.py ensure-standby" on the login node.'
+            )
+    if state.get('standby_warning'):
+        warnings.append(state['standby_warning'])
     if state.get('fallback_warning'):
         warnings.append(state['fallback_warning'])
+
+    time_limit = (slurm or {}).get('time_limit') or sub.get('time_limit') or state.get('time_limit') or DEFAULT_TIME_LIMIT
+    standby_payload = None
+    if sb:
+        standby_payload = dict(sb, slurm=sb_slurm)
 
     payload = {
         'session_dir': str(session_dir),
         'job_id': job_id,
         'slurm': slurm,
+        'standby': standby_payload,
         'submission': {
             'gpus': sub.get('gpus'),
             'model': sub.get('model'),
             'partitions': sub.get('partitions'),
+            'time_limit': time_limit,
+            'standby_enabled': standby_enabled,
+            'is_standby': bool(sub.get('is_standby', False)),
             'submitted_at': sub.get('submitted_at'),
         },
         'controller': state,
@@ -844,8 +1220,19 @@ def cmd_status(args):
         return 0
 
     active_items = state.get('active_items') or []
+    elapsed = (slurm or {}).get('elapsed') or ''
+    time_left = (slurm or {}).get('time_left') or ''
+    node = (slurm or {}).get('node') or ''
+    time_str = f'elapsed={elapsed} limit={time_limit}' + (f' left={time_left}' if time_left else '')
     print(f'Session:    {session_dir}')
-    print(f'Job ID:     {job_id}  (Slurm: {(slurm or {}).get("state", "unknown")} {(slurm or {}).get("elapsed", "")} {(slurm or {}).get("node", "")})')
+    print(f'Job ID:     {job_id}  (Slurm: {(slurm or {}).get("state", "unknown")} {time_str} {node})')
+    if sb:
+        sb_state = (sb_slurm or {}).get('state', 'unknown')
+        sb_reason = (sb_slurm or {}).get('reason', '')
+        sb_lim = (sb_slurm or {}).get('time_limit') or sb.get('time_limit') or time_limit
+        print(f'Standby:    {sb.get("job_id")}  (Slurm: {sb_state} {sb_reason} limit={sb_lim})  -> {sb.get("directory")}')
+    else:
+        print(f'Standby:    none (enabled={standby_enabled})')
     print(f'Allocation: {sub.get("gpus")}x {sub.get("model")} on {sub.get("partitions")}  (CUDA_VISIBLE_DEVICES={state.get("cuda_visible_devices", "n/a")})')
     print(f'Controller: {state.get("state", "not started")}  | active={len(active_items)}  | done={state.get("completed_count", 0)} failed={state.get("failed_count", 0)}')
     if active_items:
@@ -907,6 +1294,7 @@ def build_parser():
     p_run.add_argument('session_dir', help='Session directory path')
     p_run.add_argument('--poll-interval', type=float, default=POLL_INTERVAL_SEC)
     p_run.add_argument('--skip-quota-check', action='store_true', help='Skip squeue quota check (for local tests)')
+    p_run.add_argument('--skip-standby-chain', action='store_true', help='Skip auto-chaining next standby on takeover')
     p_run.set_defaults(func=cmd_run)
 
     p_add = sub.add_parser('add', help='Enqueue an experiment script into a live session')
@@ -917,6 +1305,7 @@ def build_parser():
     p_add.add_argument('--env', action='append', default=[], help='Environment override KEY=VALUE (repeatable)')
     p_add.add_argument('--gpus', type=int, help='Number of GPUs K <= N for this experiment (default: all N)')
     p_add.add_argument('--max-gpus', type=int, help='Alias for --gpus')
+    p_add.add_argument('--no-ensure-standby', action='store_true', help='Skip ensuring a pending standby job is queued')
     p_add.add_argument('--base-dir', help='Override base directory when resolving current session')
     p_add.set_defaults(func=cmd_add)
 
@@ -942,17 +1331,26 @@ def build_parser():
     p_cancel.add_argument('--base-dir', help='Override base directory')
     p_cancel.set_defaults(func=cmd_cancel_item)
 
-    p_drain = sub.add_parser('drain', help='Finish active/queued experiments then exit session cleanly')
+    p_drain = sub.add_parser('drain', help='Finish active/queued experiments then exit session cleanly (cancels standby by default)')
     p_drain.add_argument('session_dir', nargs='?', help='Session directory (default: current)')
+    p_drain.add_argument('--keep-standby', action='store_true', help='Keep the pending standby job so it takes over after drain')
     p_drain.add_argument('--base-dir', help='Override base directory')
     p_drain.set_defaults(func=cmd_drain)
 
-    p_stop = sub.add_parser('stop', help='Immediately scancel the session Slurm job')
+    p_stop = sub.add_parser('stop', help='Immediately scancel the session Slurm job (cancels standby first by default)')
     p_stop.add_argument('session_dir', nargs='?', help='Session directory (default: current)')
+    p_stop.add_argument('--keep-standby', action='store_true', help='Cancel only the active job so the pending standby takes over immediately')
     p_stop.add_argument('--base-dir', help='Override base directory')
     p_stop.set_defaults(func=cmd_stop)
 
-    p_rot = sub.add_parser('rotate', help='Drain current session and chain a fresh replacement session via afterany')
+    p_esb = sub.add_parser('ensure-standby', help='Verify or submit a paired pending standby job (afterany:<job_id>)')
+    p_esb.add_argument('session_dir', nargs='?', help='Session directory (default: current)')
+    p_esb.add_argument('--submit-script', help='Path to submit_gpu_session.py')
+    p_esb.add_argument('--force', action='store_true', help='Submit a standby even if session was created with --no-standby')
+    p_esb.add_argument('--base-dir', help='Override base directory')
+    p_esb.set_defaults(func=cmd_ensure_standby)
+
+    p_rot = sub.add_parser('rotate', help='Drain current session and hand over to existing standby or a fresh replacement via afterany')
     p_rot.add_argument('session_dir', nargs='?', help='Session directory to rotate (default: current)')
     p_rot.add_argument('--gpus', type=int)
     p_rot.add_argument('--model', choices=['H100', 'A100', 'A6000'])
@@ -961,6 +1359,8 @@ def build_parser():
     p_rot.add_argument('--exclude')
     p_rot.add_argument('--cpus', type=int)
     p_rot.add_argument('--mem')
+    p_rot.add_argument('--time', dest='time_limit')
+    p_rot.add_argument('--days', type=float)
     p_rot.add_argument('--idle-seconds', type=int)
     p_rot.add_argument('--max-quota', type=int)
     p_rot.add_argument('--submit-script', help='Path to submit_gpu_session.py')

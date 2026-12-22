@@ -5,7 +5,7 @@ A research project on **step-level failure attribution learned from mixed-outcom
 The project grew out of `../failure-attribution-research` (conformal failure attribution). The proposal and the first pilot were written there on 2 and 3 December 2026 and moved here as campaign C001.
 
 - `MANUAL.md`: how the project is run. For people; start here.
-- `CLAUDE.md`: the same workflow as rules for agents.
+- `AGENTS.md`: the same workflow as rules for agents.
 - `docs/STATE.md`: what is active right now.
 - `docs/decisions/index.md`: what has been decided, and which lines are closed.
 - `docs/campaigns/2026-12-03-C001_outcome_only_pilot/`: the first campaign, the pilot on VersaPRM and PRM800K.

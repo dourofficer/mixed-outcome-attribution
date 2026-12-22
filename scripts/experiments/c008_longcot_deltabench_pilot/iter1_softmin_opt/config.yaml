@@ -1,0 +1,27 @@
+setup:
+  dataset:
+    - openr1_math_cert_12k_v2
+    - deltabench_v1
+  model: qwen35_9b_lora_longcot_12k_v2
+  metric: deltabench_attribution_v1
+params:
+  seed: 20261209
+  kappa: 1.0
+  num_epochs: 3
+  lr_lora: 5.0e-5
+  lr_head: 2.0e-4
+  init_bias: 0.0
+  weight_decay: 0.01
+  warmup_ratio: 0.05
+  max_grad_norm: 1.0
+  batch_pairs: 8
+  num_evals_total: 8
+  max_train_tokens: 24576
+  max_train_bs: 8
+  max_eval_tokens: 24576
+  max_eval_bs: 8
+  smoke_train_pairs: 8
+  smoke_val_traces: 8
+  smoke_db_traces: 12
+  smoke_batch_pairs: 2
+  smoke_opt_steps: 2

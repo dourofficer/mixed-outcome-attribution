@@ -1,0 +1,43 @@
+"""Evaluate scored arms of C007 softmin_kappa_sweep and write results.json + summary.md."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import yaml
+
+from src.experiments.c007_softmin_temp_and_asym_mil.softmin_kappa_sweep.arms import (
+    ARMS,
+    ARMS_BY_NAME,
+    C005_ANCHORS,
+)
+from src.utils.mil_train_eval import evaluate_arms_suite
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--config", type=Path, required=True)
+    ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--arms", nargs="+", default=list(ARMS_BY_NAME.keys()))
+    ap.add_argument("--results-name", default="results.json")
+    ap.add_argument("--summary-name", default="summary.md")
+    ap.add_argument("--smoke", action="store_true")
+    args = ap.parse_args()
+
+    cfg = yaml.safe_load(args.config.read_text())
+    specs = [ARMS_BY_NAME[a] for a in args.arms]
+    evaluate_arms_suite(
+        specs,
+        cfg,
+        args.out,
+        smoke=args.smoke,
+        results_name=args.results_name,
+        summary_name=args.summary_name,
+        title="C007 Soft-Min MIL Temperature Sweep (kappa in {0.25, 0.5, 2.0, 4.0} x Mixed/Disjoint)",
+        c005_anchors=C005_ANCHORS,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,15 @@
+setup:
+  dataset:
+    - deltabench_v1
+  model:
+    - qwen35_9b_lora_longcot_v1
+    - qwen25_math_prm_7b_v1
+    - skywork_o1_prm_7b_v1
+    - qwen35_9b_reasoning_critic_v1
+    - qwen35_27b_reasoning_critic_v1
+  metric: deltabench_attribution_v1
+params:
+  c005_softmin_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_best_auroc.pt
+  eval_max_tokens: 24576
+  eval_max_bs: 8
+  smoke_critic_traces: 4

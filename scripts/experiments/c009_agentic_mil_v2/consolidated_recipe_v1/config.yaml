@@ -1,0 +1,78 @@
+setup:
+  dataset:
+    - agentic_trajectories_v2_curations_v1
+    - agentic_eval_benchmarks_v1
+  model: qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2
+  smoke_data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke
+  train_file: assets/experiments/c009_agentic_mil_v2/consolidated_recipe_v1/cur10_consolidated.jsonl
+  smoke_train_file: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke/curations/cur4_expanded_web_balanced.jsonl
+  pooling_mode: action_plus_step_last
+  warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  anchors:
+    cur5_prefix_bt025_exp8: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_botk_mean_k3_prefix_bt025/arm_results.json
+    cur6_uniq_k3_prefbt_exp10: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_uniq_k3_prefbt/arm_results.json
+    cur8_intbt050_exp12: assets/experiments/c009_agentic_mil_v2/cur8_debiased_counterfactual/cur8_k3_intbt050/arm_results.json
+    cur9_actlast_prefbt025_exp13: assets/experiments/c009_agentic_mil_v2/engineering_refinements_v1/cur9_actlast_prefbt025/arm_results.json
+  drop_leading_user_step: true
+  drop_final_answer_turn: false
+  use_canonical_agents: true
+  strip_terminate: true
+  num_epochs: 3
+  batch_size: 16
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  weight_decay: 0.05
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  max_seq_len: 24576
+  eval_every_steps: 0
+  adaptive_grad_ckpt: true
+  skip_ep0_ood_eval: true
+  seed: 20261218
+  smoke_train_traces: 8
+  smoke_val_traces: 8
+  smoke_eval_per_split: 4
+  smoke_max_seq_len: 4096
+  arms:
+    # Arm 1: Primary consolidated debiased-compact arm (cur10_consolidated, 2,082 traces + action_plus_step_last + interior prefix_bt 0.25)
+    cur10_actlast_intbt025:
+      pooling_mode: action_plus_step_last
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true
+      mask_last_step_in_train_pool: false
+    # Arm 2: Direct cur6 scale/pooling bridge (cur6_uniq, 2,776 traces + action_plus_step_last + interior prefix_bt 0.25)
+    cur6_actlast_intbt025:
+      train_file: assets/experiments/c009_agentic_mil_v2/mil_4knob_push/cur6_clean_solvable_balanced.jsonl
+      pooling_mode: action_plus_step_last
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: true
+      mask_last_step_in_train_pool: false
+    # Arm 3: Direct 1-factor upgrade on top of cur5_botk_mean_k3_prefix_bt025 anchor (4,393 traces + action_plus_step_last + 24k ctx)
+    cur5_actlast_prefbt025:
+      train_file: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_max_clean_balanced.jsonl
+      pooling_mode: action_plus_step_last
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: false
+      mask_last_step_in_train_pool: false
+    # Arm 4: Surgically cleaned cur5 anchor (cur5clean_balanced, 2,982 traces: 0 stale-2026 fanoutqa/crashes/giveups/math, source=0.500, 505 mixed tasks + action_plus_step_last + 24k ctx)
+    cur5clean_actlast_prefbt025:
+      train_file: assets/experiments/c009_agentic_mil_v2/consolidated_recipe_v1/cur5clean_balanced.jsonl
+      pooling_mode: action_plus_step_last
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: false
+      mask_last_step_in_train_pool: false

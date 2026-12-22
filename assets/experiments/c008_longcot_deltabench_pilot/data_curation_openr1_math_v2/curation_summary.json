@@ -1,0 +1,180 @@
+{
+  "smoke": false,
+  "trace_mode": "think_only",
+  "gold_certified_only": true,
+  "pool_yields": {
+    "openr1_mixed_after_len": 1710,
+    "openr1_train_mixed_avail": 1271,
+    "openr1_disj_fail_after_len": 399,
+    "openr1_disj_matched": 378
+  },
+  "scan_stats": {
+    "rows": 225129,
+    "skip_unclean_gold": 31213,
+    "cand_disj_pass": 97823,
+    "skip_prompt_or_gold_type": 80220,
+    "cand_mixed": 3235,
+    "skip_no_certified_gold": 6554,
+    "cand_disj_fail": 215,
+    "skip_disguised_mcq": 55
+  },
+  "contam_and_dedup_drops": {
+    "o1_mixed_dup_qh": 274,
+    "o1_mixed_deltabench_exact": 1,
+    "o1_mixed_deltabench_ngram": 9,
+    "o1_df_dup_qh": 21,
+    "o1_dp_dup_qh": 24088,
+    "o1_dp_deltabench_exact": 8,
+    "o1_dp_deltabench_ngram": 107,
+    "train_mixed_val_overlap": 39,
+    "o1_df_val_overlap": 14,
+    "o1_dp_val_overlap": 992
+  },
+  "train": {
+    "n_traces": 3200,
+    "n_pos": 1600,
+    "n_neg": 1600,
+    "auroc_num_tokens_shortcut": 0.4771,
+    "auroc_num_steps_shortcut": 0.4998,
+    "auroc_prompt_chars_shortcut": 0.4799,
+    "auroc_backtrack_cues_shortcut": 0.4699,
+    "pos_backtrack_cues_median": 39.0,
+    "neg_backtrack_cues_median": 43.0,
+    "pos_tokens": {
+      "min": 610.0,
+      "p25": 4668.0,
+      "p50": 7054.0,
+      "p75": 9439.0,
+      "p90": 10922.0,
+      "p95": 11618.0,
+      "max": 12227.0,
+      "mean": 6961.251875
+    },
+    "neg_tokens": {
+      "min": 270.0,
+      "p25": 4856.0,
+      "p50": 7313.0,
+      "p75": 9728.0,
+      "p90": 11194.0,
+      "p95": 11689.0,
+      "max": 12288.0,
+      "mean": 7184.63625
+    },
+    "pos_steps": {
+      "min": 4.0,
+      "p25": 68.0,
+      "p50": 116.0,
+      "p75": 192.0,
+      "p90": 269.0,
+      "p95": 324.0,
+      "max": 661.0,
+      "mean": 137.981875
+    },
+    "neg_steps": {
+      "min": 5.0,
+      "p25": 66.0,
+      "p50": 119.0,
+      "p75": 191.0,
+      "p90": 270.0,
+      "p95": 325.0,
+      "max": 578.0,
+      "mean": 138.219375
+    },
+    "pos_sources": {
+      "openr1:olympiads": 1038,
+      "openr1:cn_contest": 146,
+      "openr1:cn_k12": 229,
+      "openr1:aops_forum": 149,
+      "openr1:number_theory": 4,
+      "openr1:amc_aime": 18,
+      "openr1:inequalities": 11,
+      "openr1:olympiads_ref": 5
+    },
+    "neg_sources": {
+      "openr1:olympiads": 1038,
+      "openr1:cn_contest": 146,
+      "openr1:cn_k12": 229,
+      "openr1:aops_forum": 149,
+      "openr1:number_theory": 4,
+      "openr1:amc_aime": 18,
+      "openr1:inequalities": 11,
+      "openr1:olympiads_ref": 5
+    },
+    "pair_types": {
+      "mixed": 1271,
+      "disjoint": 329
+    }
+  },
+  "val": {
+    "n_traces": 800,
+    "n_pos": 400,
+    "n_neg": 400,
+    "auroc_num_tokens_shortcut": 0.4732,
+    "auroc_num_steps_shortcut": 0.4962,
+    "auroc_prompt_chars_shortcut": 0.5,
+    "auroc_backtrack_cues_shortcut": 0.4738,
+    "pos_backtrack_cues_median": 41.0,
+    "neg_backtrack_cues_median": 44.0,
+    "pos_tokens": {
+      "min": 472.0,
+      "p25": 4260.0,
+      "p50": 6896.0,
+      "p75": 9420.0,
+      "p90": 11000.0,
+      "p95": 11828.0,
+      "max": 12208.0,
+      "mean": 6796.9775
+    },
+    "neg_tokens": {
+      "min": 891.0,
+      "p25": 4814.0,
+      "p50": 7231.0,
+      "p75": 9559.0,
+      "p90": 11048.0,
+      "p95": 11699.0,
+      "max": 12211.0,
+      "mean": 7082.7025
+    },
+    "pos_steps": {
+      "min": 5.0,
+      "p25": 68.0,
+      "p50": 115.0,
+      "p75": 178.0,
+      "p90": 263.0,
+      "p95": 302.0,
+      "max": 588.0,
+      "mean": 133.67
+    },
+    "neg_steps": {
+      "min": 4.0,
+      "p25": 69.0,
+      "p50": 116.0,
+      "p75": 180.0,
+      "p90": 251.0,
+      "p95": 319.0,
+      "max": 453.0,
+      "mean": 133.5725
+    },
+    "pos_sources": {
+      "openr1:olympiads": 275,
+      "openr1:amc_aime": 5,
+      "openr1:cn_k12": 57,
+      "openr1:aops_forum": 36,
+      "openr1:cn_contest": 24,
+      "openr1:inequalities": 2,
+      "openr1:number_theory": 1
+    },
+    "neg_sources": {
+      "openr1:olympiads": 275,
+      "openr1:amc_aime": 5,
+      "openr1:cn_k12": 57,
+      "openr1:aops_forum": 36,
+      "openr1:cn_contest": 24,
+      "openr1:inequalities": 2,
+      "openr1:number_theory": 1
+    },
+    "pair_types": {
+      "mixed": 400
+    }
+  }
+}
