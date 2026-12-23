@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=gpu_pool
+#SBATCH --job-name=experiment_runner
 #SBATCH --signal=B:TERM@30
 set -euo pipefail
 

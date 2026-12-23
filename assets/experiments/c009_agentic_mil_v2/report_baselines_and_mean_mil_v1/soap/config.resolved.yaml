@@ -1,0 +1,46 @@
+setup:
+  model:
+    id: qwen35_9b_lora_longctx_v1
+    sha256: b820ccd713c6bb14985ca7d10722ef38c9ed043241b8c7a339ab5f71894f08e1
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA long-context (16k train / 32k eval)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 16384
+      eval_max_seq_len: 32768
+      step_truncation:
+        mode: head_tail
+        head_ratio: 0.6
+        obs_max_tokens: 512
+        reason_max_tokens: 1024
+        obs_agents:
+        - WebSurfer
+        - ComputerTerminal
+        - FileSurfer
+        - user
+        - human
+        dynamic_shrink_to_fit: true
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+params:
+  train_jsonl: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_max_clean_balanced.jsonl
+  eval_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/eval
+  max_tokens: 8192
+  n_components: 20
+  train_shard_size: 100
+  train_use_canonical_agent: true

@@ -93,6 +93,7 @@ def main() -> int:
         "cur5_last_prefbt025_s2",
         "cur5_last_prefbt025_s3",
         "cur5clean_last_prefbt025_s1",
+        "cur5scale_last_prefbt025_s1",
         "cur5clean_last_prefbt025_s2",
         "cur6_uniq_anchor",
     )
@@ -106,7 +107,7 @@ def main() -> int:
                 if p.exists():
                     jobs.append((f"{arm}__{ck}", p))
         elif arm == "cur6_uniq_anchor":
-            for ck in ("ckpt_best_val", "ckpt_ep3"):
+            for ck in ("ckpt_ep1", "ckpt_best_val", "ckpt_ep2", "ckpt_ep3"):
                 p = c6 / f"{ck}.pt"
                 if p.exists():
                     jobs.append((f"{arm}__{ck}", p))

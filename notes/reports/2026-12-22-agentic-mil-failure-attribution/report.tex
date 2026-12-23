@@ -1,0 +1,313 @@
+% Multi-Instance Learning for Failure Attribution in Multi-Agent Systems
+% Concise Technical Report
+% Build: ./build.sh  (pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.45cm,top=1.1cm,bottom=1.15cm,footskip=0.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,array}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{framed}
+\usepackage{flafter}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt,hypcap=false]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.25em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.4pt}
+\setlength{\intextsep}{5pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.94}
+\renewcommand{\bottomfraction}{0.94}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.90}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.00}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\definecolor{rowgray}{gray}{0.91}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{10pt plus 2pt minus 1pt}{3pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{7pt plus 2pt minus 1pt}{2pt}{\small\sffamily\bfseries\color{ink}}}
+\renewcommand\refname{\normalsize\sffamily\bfseries\color{secblue} References}
+\makeatother
+
+\newcommand{\Sk}{S_k}
+\newcommand{\algline}[1]{\makebox[1.45em][r]{\textbf{#1:}}\hspace{0.45em}}
+\newcommand{\algcomment}[1]{\hfill{\footnotesize\textcolor{ourfr}{$\triangleright$ #1}}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Multi-Instance Learning for Failure Attribution in Multi-Agent Systems}\\[2pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 23 December 2026}}
+
+\section{Introduction}
+We study step-level \textbf{failure attribution} in multi-agent systems learned strictly from trajectory-level outcomes. We observe a dataset of $N$ multi-agent trajectories with binary final outcomes:
+\[
+\mathcal{D} = \bigl\{(x_i, \tau_i, y_i)\bigr\}_{i=1}^{N},
+\qquad \tau_i = (s_1,\dots,s_{T_i}),
+\qquad y_i\in\{0,1\},
+\]
+where $x_i$ is the initial input, each step $s_t$ is an agent turn, and $y_i=1$ denotes success ($y_i=0$ failure). Cast as \textbf{Multi-Instance Learning (MIL)} \cite{dietterich1997mil}, each trajectory $\tau$ is a bag of steps supervised solely by its scalar outcome $y$---with zero step-level labels during training, validation, or model selection.
+
+\textbf{Inference.} Given a failed trajectory $(x,\tau)$ with $T$ steps and an unobserved earliest error step $t^\star\in\{1,\dots,T\}$, a failure attributor assigns each step a blame score $r_t\in\mathbb{R}$ in a single forward pass and predicts $\hat{t}=\arg\max_{t} r_t$ (or ranks the top-$k$ candidate steps).
+
+\textbf{Research question.} \emph{Can agentic trajectories alone enable step-level failure attribution using only trajectory-level outcome labels, without any step-level annotations?}
+
+\textbf{Contributions.}
+\begin{itemize}\setlength{\itemsep}{1.5pt}
+  \item \textbf{Outcome-only agentic MIL framework:} We formulate multi-agent step-level failure attribution as MIL with bottom-$k$ mean pooling and shared-prefix sibling contrast, paired with single-pass logit-drop inference to resist both error dilution and terminal-step collapse.
+  \item \textbf{Strong zero-step-label performance:} Trained purely on binary trajectory outcomes from synthetic trajectories (zero step labels, zero benchmark overlap, no ground-truth answers at test time), our 9B model substantially outperforms prior zero-step-label methods and frontier LLM prompting baselines, while rivaling same-backbone step-supervised attribution models on Who\&When Hand-Crafted.
+\end{itemize}
+
+\section{Method}
+\subsection{Causal Step-Validity Model}
+Because the validity of turn $s_t$ depends on the input $x$ and preceding interaction history $(s_1,\dots,s_{t-1})$, a causal sequence encoder $\mathrm{Enc}$ processes $(x, s_1,\dots,s_T)$ in a single forward pass and extracts prefix-conditioned step representations $(h_1,\dots,h_T)=\mathrm{Enc}(x,s_1,\dots,s_T)$, with $h_t\in\mathbb{R}^d$ taken at the end of each step $s_t$ and zero future leakage. A scoring head $g$ maps each step representation to a scalar step-validity logit:
+\begin{equation}
+z_t = g(h_t) \in \mathbb{R}, \qquad t = 1,\dots,T,
+\label{eq:model}
+\end{equation}
+where higher $z_t$ represents a healthy execution state and lower $z_t$ indicates that the trajectory is failing.
+
+\begin{figure}[tb]
+\centering\small\renewcommand{\arraystretch}{1.14}
+\begin{tabular}{@{}p{0.96\linewidth}@{}}
+\toprule
+\rowcolor{thmbg}\textbf{\textcolor{secblue}{Algorithm 1: Outcome-Only Agentic MIL}} \\
+\midrule
+\rowcolor{ourbg}\textbf{\textcolor{secblue}{Training}} \emph{(dataset $\mathcal{D}$, pool size $k$, contrast weight $\lambda$, parameters $\theta$)} \\
+\algline{1}\textbf{for} each mini-batch $\mathcal{B} \subset \mathcal{D}$ \textbf{do} \\
+\makebox[1.9em]{}\quad\textcolor{secblue}{\footnotesize\sffamily\bfseries (a) Bottom-$k$ Mean MIL Loss} \\
+\algline{2}\quad \textbf{for} each trajectory $(x,\tau,y) \in \mathcal{B}$ with $\tau=(s_1,\dots,s_T)$ \textbf{do} \\
+\algline{3}\qquad $(h_1,\dots,h_T) \gets \mathrm{Enc}_\theta(x, s_1,\dots,s_T)$ \algcomment{step representations} \\
+\algline{4}\qquad $z = (z_1,\dots,z_T) \gets g_\theta(h_1,\dots,h_T)$ \algcomment{step-validity logits, Eq.~\ref{eq:model}} \\
+\algline{5}\qquad $\Sk(z) \gets \frac{1}{k'}\sum_{j=1}^{k'} z_{(j)},\; k'=\min(k,T)$ \algcomment{bottom-$k$ mean pooling} \\
+\algline{6}\qquad $\ell_{\mathrm{MIL}}(\tau,y) \gets -\bigl[y\log\sigma(\Sk(z)) + (1-y)\log(1-\sigma(\Sk(z)))\bigr]$ \algcomment{trajectory MIL loss} \\
+\algline{7}\quad $\mathcal{L}_{\mathrm{MIL}} \gets \frac{1}{|\mathcal{B}|}\sum_{(x,\tau,y)\in\mathcal{B}} \ell_{\mathrm{MIL}}(\tau,y)$ \algcomment{batch MIL loss, Eq.~\ref{eq:botk}} \\
+\noalign{\vskip 2pt}\arrayrulecolor{black!20}\cline{1-1}\arrayrulecolor{black}\noalign{\vskip 2pt}
+\makebox[1.9em]{}\quad\textcolor{secblue}{\footnotesize\sffamily\bfseries (b) Shared-Prefix Sibling Contrast} \\
+\algline{8}\quad $\mathcal{P}_{\mathcal{B}} \gets \bigl\{(\tau^+,\tau^-)\in\mathcal{B}\times\mathcal{B} : x^+=x^-,\; y^+=1,\; y^-=0\bigr\}$ \algcomment{pass/fail pairs sharing input $x$} \\
+\algline{9}\quad \textbf{if} $\mathcal{P}_{\mathcal{B}} \neq \emptyset$ \textbf{then} \\
+\algline{10}\qquad \textbf{for} each sibling pair $(\tau^+,\tau^-) \in \mathcal{P}_{\mathcal{B}}$ \textbf{do} \\
+\algline{11}\quad\qquad $H \gets \min(T^+, T^-)$ \algcomment{shared prefix horizon} \\
+\algline{12}\quad\qquad $\ell_{\mathrm{prefix}}(\tau^+,\tau^-) \gets -\log\sigma\bigl(\Sk(z^+_{1:H}) - \Sk(z^-_{1:H})\bigr)$ \algcomment{prefix Bradley--Terry loss} \\
+\algline{13}\qquad $\mathcal{L}_{\mathrm{prefix}} \gets \frac{1}{|\mathcal{P}_{\mathcal{B}}|}\sum_{(\tau^+,\tau^-)\in\mathcal{P}_{\mathcal{B}}} \ell_{\mathrm{prefix}}(\tau^+,\tau^-)$ \algcomment{batch sibling loss, Eq.~\ref{eq:prefix}} \\
+\algline{14}\quad \textbf{else} $\mathcal{L}_{\mathrm{prefix}} \gets 0$ \algcomment{no sibling pairs in $\mathcal{B}$} \\
+\noalign{\vskip 2pt}\arrayrulecolor{black!20}\cline{1-1}\arrayrulecolor{black}\noalign{\vskip 2pt}
+\algline{15}\quad $\theta \gets \mathrm{Update}\bigl(\theta,\; \nabla_\theta(\mathcal{L}_{\mathrm{MIL}} + \lambda\,\mathcal{L}_{\mathrm{prefix}})\bigr)$ \algcomment{joint objective, Eq.~\ref{eq:total}} \\
+\midrule
+\rowcolor{ourbg}\textbf{\textcolor{secblue}{Inference}} \emph{(failed trajectory $(x,\tau)$ with $\tau=(s_1,\dots,s_T)$)} \\
+\algline{16}$(h_1,\dots,h_T) \gets \mathrm{Enc}_\theta(x, s_1,\dots,s_T)$ \algcomment{single causal forward pass} \\
+\algline{17}$(z_1,\dots,z_T) \gets g_\theta(h_1,\dots,h_T);\;\; z_0 \gets 0$ \algcomment{step-validity logits} \\
+\algline{18}\textbf{for} $t = 1,\dots,T$ \textbf{do} $r_t \gets z_{t-1} - z_t$ \algcomment{logit drop, Eq.~\ref{eq:ldrop}} \\
+\algline{19}\textbf{return} $\hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t$ \algcomment{or top-$k$ ranking by $r_t$} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Outcome-only agentic MIL training and single-pass inference.}}
+\label{fig:algo}
+\end{figure}
+
+\subsection{Training Objective}
+\textbf{1. Bottom-$k$ Mean MIL Loss ($\mathcal{L}_{\mathrm{MIL}}$).}
+From binary trajectory outcomes alone, MIL aims to push all step scores upward on passing trajectories ($y{=}1$) while driving faulty steps sharply downward on failing trajectories ($y{=}0$). In long multi-agent trajectories, standard MIL poolers break in opposite ways: concentrating gradients on the single lowest step (soft-min / hard-min) collapses onto terminal failure symptoms due to downstream error contamination, whereas averaging across all steps (mean pooling) dilutes sparse errors over dozens of turns.
+
+To balance both regimes, we pool each trajectory by averaging its $k$ lowest step logits. Letting $z_{(1)}\le z_{(2)}\le\dots\le z_{(T)}$ be the sorted logits of a trajectory (with $k'=\min(k,T)$):
+\begin{equation}
+\Sk(z) = \frac{1}{k'}\sum_{j=1}^{k'} z_{(j)},
+\qquad
+\mathcal{L}_{\mathrm{MIL}} = -\mathbb{E}_{(\tau,y)}\!\Bigl[y\log\sigma(\Sk(z)) + (1-y)\log\bigl(1-\sigma(\Sk(z))\bigr)\Bigr].
+\label{eq:botk}
+\end{equation}
+Figure~\ref{fig:pooling} contrasts Mean Pooling, Soft-Min, and Bottom-$k$ Mean MIL trained on identical data and evaluated on a failed TraceElephant trajectory ($T{=}21$, $t^\star{=}14$): Mean Pooling dilutes negative scores across the trajectory (predicting $\hat{t}{=}12$ and rising at $t^\star$), Soft-Min misses $t^\star$ ($\hat{t}{=}6$) and collapses to its minimum at the final step ($t{=}21$), whereas Bottom-$k$ Mean maintains a high healthy prefix and drops sharply ($\Delta z = -8.4$) at the exact earliest error ($\hat{t}{=}14{=}t^\star$).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.96\linewidth]{figs/mil_pooling_comparison.pdf}
+\caption{\textbf{Step-validity curves under three MIL pooling losses on a failed TraceElephant trajectory} ($T{=}21$, true earliest error $t^\star{=}14$; stars mark each model's logit-drop prediction $\hat{t}$). Mean Pooling MIL dilutes negative scores across the back half ($\hat{t}{=}12$), Soft-Min MIL collapses to its minimum at the terminal step ($t{=}21$, $\hat{t}{=}6$), and Bottom-$k$ Mean MIL ($k{=}3$, ours) isolates $t^\star{=}14$ cleanly.}
+\label{fig:pooling}
+\end{figure}
+
+\textbf{2. Shared-Prefix Sibling Contrast Loss ($\mathcal{L}_{\mathrm{prefix}}$).}
+When an input yields a passing trajectory $\tau^+$ and a failing trajectory $\tau^-$ (a \emph{mixed-outcome sibling pair}), contrasting them directly can isolate where execution diverges. Comparing full trajectories, however, allows the model to exploit length differences, as failing trajectories are often longer than passing ones due to retries or turn limits. We therefore truncate both logit sequences to their shared prefix length $H = \min(T^+, T^-)$ and apply a Bradley--Terry ranking loss:
+\begin{equation}
+\mathcal{L}_{\mathrm{prefix}} = -\mathbb{E}_{(\tau^+,\tau^-)}\!\Bigl[\log\sigma\!\bigl(\Sk(z^+_{1:H}) - \Sk(z^-_{1:H})\bigr)\Bigr].
+\label{eq:prefix}
+\end{equation}
+Comparing siblings strictly over equal horizons $1{:}H$ removes length shortcuts so the contrast focuses on behavioral divergence between $\tau^+$ and $\tau^-$.
+
+\begin{thmbox}
+\textbf{Full Training Objective.} Combining bag-level MIL classification with shared-prefix sibling contrast gives:
+\begin{equation}
+\mathcal{L} = \mathcal{L}_{\mathrm{MIL}} + \lambda\,\mathcal{L}_{\mathrm{prefix}}.
+\label{eq:total}
+\end{equation}
+\end{thmbox}
+
+\subsection{Inference: Step-to-Step Logit Drop}
+Because each step embedding is causally conditioned on the full prefix, an error at step $t^\star$ contaminates all subsequent turns $t > t^\star$, causing naive negative scoring ($-z_t$) to blame late downstream symptoms rather than the initiating mistake. To detect where execution first breaks down, we score each step by its \textbf{step-to-step logit drop}:
+
+\begin{thmbox}
+\textbf{Logit-Drop Attribution Rule.} With $z_0 = 0$, each step $t\in\{1,\dots,T\}$ is scored by its logit drop:
+\begin{equation}
+r_t = z_{t-1} - z_t, \qquad \hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t.
+\label{eq:ldrop}
+\end{equation}
+\end{thmbox}
+
+Healthy prefixes remain stable ($z_{t-1}\approx z_t \Rightarrow r_t\approx 0$), the initiating failure triggers a sharp drop ($r_{t^\star} \gg 0$), and persistently low downstream steps cancel out.
+
+\section{Experimental Setup}
+\subsection{Data}
+\textbf{Training and validation.} We curate 4{,}393 balanced trajectories across 1{,}757 tasks (2{,}231 passing, 2{,}162 failing; $91.7\%$ web-browsing/hybrid) from synthetic-trajectories, a corpus of Magentic-One multi-agent trajectories. To prevent trivial length and timeout shortcuts, passing and failing trajectories are median-length matched (22.0 steps each) and timeout failures are capped ($16.1\%$). Validation uses a disjoint held-out mixed-outcome split of 356 trajectories across 110 tasks (168 passing, 188 failing; outcome labels only). Neither split overlaps with any evaluation task.
+
+\textbf{Zero-shot OOD evaluation.} We evaluate on two independent Magentic-One failure-attribution benchmarks (Table~\ref{tab:data}): Who\&When Hand-Crafted (WW-HC, $n{=}58$) \cite{zhang2025whowhen} and TraceElephant Magentic-One (TE-M1, $n{=}90$) \cite{chen2026traceelephant}. Every test trajectory is a failed trajectory annotated with a single ground-truth earliest erroneous step $t^\star$.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{3.5pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Dataset & Role & Tasks & Traj. & Pass/Fail & Steps (Med/Mean) \\
+\midrule
+synthetic-trajectories (curated) & Train (outcomes) & 1{,}757 & 4{,}393 & 2{,}231/2{,}162 & 22.0 / 23.4 \\
+synthetic-trajectories (held-out) & Val (outcomes) & 110 & 356 & 168/188 & 28.5 / 27.5 \\
+\midrule
+Who\&When Hand-Crafted (WW-HC) \cite{zhang2025whowhen} & OOD Test & 58 & 58 & 0/58 & 31.5 / 50.6 \\
+TraceElephant Magentic-One (TE-M1) \cite{chen2026traceelephant} & OOD Test & 90 & 90 & 0/90 & 27.0 / 29.3 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Dataset statistics.} Training and validation observe binary trajectory outcomes only.}
+\label{tab:data}
+\end{table}
+
+\subsection{Model, Warm-Start, and Optimization}
+\textbf{Implementation details.} We use Qwen3.5-9B (bfloat16, language-modeling head removed) with LoRA adapters ($r{=}16,\;\alpha{=}32$, dropout $0.05$ on attention and MLP projections) and a float32 linear scoring head $g(h_t)=w^\top\mathrm{LayerNorm}(h_t)+b$. Context length is $16{,}384$ tokens at training ($32{,}768$ at evaluation) with $60/40$ head-tail per-step truncation ($512$ tokens for tool/environment observations, $1{,}024$ for agent reasoning). We set $k{=}3$ and $\lambda{=}0.25$, train for $3$ epochs (batch size $16$, AdamW, cosine LR $2\times 10^{-5}$ for LoRA and $1\times 10^{-4}$ for the head, weight decay $0.05$, $10\%$ warmup, grad-norm clip $1.0$), and evaluate the final checkpoint averaged across 2 random seeds.
+
+\textbf{Warm-start initialization.} We initialize the adapters and scoring head from a checkpoint trained strictly on binary outcomes of $10{,}000$ mixed-outcome ActPRM mathematical reasoning trajectories \cite{duan2025} using soft-min MIL cross-entropy:
+\begin{equation}
+S_{\mathrm{softmin}}(z) = -\log\!\left(\frac{1}{T}\sum_{t=1}^{T} e^{-z_t}\right),
+\qquad
+\mathcal{L}_{\mathrm{warm}} = -\mathbb{E}_{(\tau,y)}\!\Bigl[y\log\sigma(S_{\mathrm{softmin}}(z)) + (1-y)\log\bigl(1-\sigma(S_{\mathrm{softmin}}(z))\bigr)\Bigr].
+\label{eq:warm}
+\end{equation}
+
+\subsection{Baselines and Evaluation Metrics}
+\textbf{Baselines.} Alongside heuristics (First-Step and Uniform Random), we compare against three families of baselines on identical WW-HC ($n{=}58$) and TE-M1 ($n{=}90$) test splits \cite{jin2026recast,jiang2026ascon}:
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{LLM Prompting Methods:} All-at-Once and Step-by-Step \cite{zhang2025whowhen} (Qwen3.5-27B, DeepSeek V4 Flash, GPT-5.6 Luna), CHIEF (hierarchical causal graphs with DeepSeek V4 Flash) \cite{wang2026chief}, and SDBL (GPT-4o-mini) \cite{sun2026sdbl}. Except for SDBL, all LLM prompting baselines receive the ground-truth task answer at inference.
+  \item \textbf{Step-Supervised Methods:} Models trained with step-level root-cause annotations---AgenTracer \cite{zhang2026agentracer}, Qwen-SFT \cite{jiang2026ascon}, StepFinder \cite{zhu2026stepfinder}, ASCon (standalone OOD on TracerTraj, re-trained on ReCast-2K, and combined with DeepSeek-V4-Pro) \cite{jiang2026ascon,jin2026recast}, and ReCast (multi-layer hidden-state features with a bidirectional Transformer trained on ReCast-2K, which includes $1{,}270$ step-labeled Magentic-One GAIA trajectories) \cite{jin2026recast}.
+  \item \textbf{Zero-Step-Label / Outcome-Only Methods:} MASPrism (training-free prefill signals) \cite{liu2026masprism}, OAT (Neural CDE trained on successful trajectories only; reproduced on the 2{,}231 passing trajectories of synthetic-trajectories) \cite{yeh2026oat}, SOAP (spectral failure attribution; reproduced with its reference spectral space fitted on the 2{,}162 failed trajectories of synthetic-trajectories) \cite{do2026soap}, our zero-shot Math Warm-Start checkpoint, and our model. None of these methods use step-level annotations or ground-truth task answers at test time.
+\end{itemize}
+
+\textbf{Metrics.} On both WW-HC and TE-M1, each failed trajectory has a single ground-truth earliest error $t^\star$. Given the step ranking induced by $r_t$, we report \textbf{Top-$K$ Accuracy} (Hit@$K$) for $K\in\{1,3,5\}$---the fraction of failed trajectories in which $t^\star$ falls among the top-$K$ highest-scoring steps.
+
+\section{Results}
+\textbf{Comparison with LLM prompting and step-supervised baselines.} Table~\ref{tab:results} reports Top-1 failure attribution accuracy on WW-HC and TE-M1. LLM prompting methods rely on strong frontier models with high inference-time compute---and nearly all receive the ground-truth answer at test time---yet our single-pass 9B model surpasses every prompting baseline on WW-HC (0.293 vs.\ best CHIEF at 0.241) and all All-at-Once and Step-by-Step variants on TE-M1 (0.239 vs.\ 0.044--0.189), staying close to CHIEF (0.252). Step-supervised baselines leverage rich but hard-to-obtain step-level root-cause labels; with zero step annotations, our model beats every non-ReCast step-supervised method on WW-HC (AgenTracer 0.207, Qwen-SFT 0.207, StepFinder 0.190, ASCon 0.218) and trails ASCon (0.259) by 2.0 points on TE-M1. Against the strongest step-supervised method, ReCast, our model matches same-backbone ReCast-9B on WW-HC (0.293 vs.\ 0.299) and trails $3\times$-larger ReCast-27B (0.333) by 4.0 points; on TE-M1, where ReCast trains on $1{,}270$ step-labeled Magentic-One GAIA trajectories from the same benchmark family, our model reaches 0.239 vs.\ 0.270--0.289.
+
+\textbf{Comparison with zero-step-label baselines.} Within the zero-step-label family (Table~\ref{tab:results}), our model achieves the highest Top-1 accuracy on both benchmarks, outperforming MASPrism (0.052 WW-HC, 0.078 TE-M1) and OAT (0.052--0.086 WW-HC, 0.089--0.174 TE-M1) by wide margins. It exceeds SOAP by $+3.4$ points on WW-HC (0.293 vs.\ 0.259) and $+3.9$ points on TE-M1 (0.239 vs.\ 0.200), and lifts the zero-shot Math Warm-Start by $+19.0$ points on WW-HC ($0.103\to 0.293$) and $+8.3$ points on TE-M1 ($0.156\to 0.239$).
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Method & Backbone & w/ GT & WW-HC ($n{=}58$) & TE-M1 ($n{=}90$) \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Heuristics}} \\
+First-Step \cite{jin2026recast} & --- & No & 0.017 & 0.067 \\
+Uniform Random & --- & No & 0.055 & 0.050 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{LLM Prompting Methods}} \\
+All-at-Once \cite{jin2026recast} & Qwen3.5-27B & Yes & 0.035 & 0.044 \\
+All-at-Once \cite{jin2026recast} & DeepSeek V4 Flash & Yes & 0.103 & 0.096 \\
+All-at-Once \cite{jin2026recast} & GPT-5.6 Luna & Yes & 0.184 & 0.082 \\
+Step-by-Step \cite{jin2026recast} & Qwen3.5-27B & Yes & 0.172 & 0.189 \\
+Step-by-Step \cite{jin2026recast} & DeepSeek V4 Flash & Yes & 0.213 & 0.111 \\
+Step-by-Step \cite{jin2026recast} & GPT-5.6 Luna & Yes & 0.190 & 0.159 \\
+SDBL \cite{sun2026sdbl,jiang2026ascon} & GPT-4o-mini & No & 0.172 & --- \\
+CHIEF \cite{wang2026chief,jin2026recast} & DeepSeek V4 Flash & Yes & 0.241 & 0.252 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Step-Supervised Methods}} \\
+ASCon (TracerTraj) \cite{jiang2026ascon} & Qwen3-Emb-0.6B & No & 0.121 & --- \\
+StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & No & 0.190 & 0.193 \\
+AgenTracer \cite{zhang2026agentracer,jin2026recast} & 8B & No & 0.207 & --- \\
+Qwen-SFT (TracerTraj) \cite{jiang2026ascon} & Qwen2.5-14B & No & 0.207 & --- \\
+ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & No & 0.218 & 0.259 \\
+DeepSeek-V4-Pro + ASCon \cite{jiang2026ascon} & DeepSeek-V4-Pro + 0.6B & No & 0.328 & --- \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & No & 0.299 & \textbf{0.289} \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & No & \textbf{0.333} & 0.270 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods}} \\
+MASPrism \cite{liu2026masprism,jin2026recast} & Qwen3-0.6B & No & 0.052 & 0.078 \\
+OAT (ReCast-2K) \cite{yeh2026oat,jin2026recast} & Qwen3.5-27B & No & 0.052 & 0.174 \\
+OAT$^\dagger$ (synthetic-trajectories) \cite{yeh2026oat} & Qwen3.5-27B & No & 0.086 & 0.089 \\
+SOAP$^\dagger$ (synthetic-trajectories) \cite{do2026soap} & Qwen3.5-9B & No & 0.259 & 0.200 \\
+Math Warm-Start (0-shot) & Qwen3.5-9B & No & 0.103 & 0.156 \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \textbf{No} & \underline{0.293} & \underline{0.239} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Top-1 failure attribution accuracy on WW-HC ($n{=}58$) and TE-M1 ($n{=}90$).} ``w/ GT'' indicates whether the ground-truth task answer is provided at inference. $^\dagger$Reproduced by us on synthetic-trajectories; unmarked baseline results are quoted from the cited papers. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
+\label{tab:results}
+\end{table}
+
+\textbf{Accuracy at $k$.} Table~\ref{tab:topk} compares Top-1, Top-3, and Top-5 accuracy for ranking-capable methods. On WW-HC, our model reaches 0.483 Top-3---surpassing both ReCast-9B (0.448) and ReCast-27B (0.460)---and 0.569 Top-5, exceeding ReCast-9B (0.529) and nearly matching ReCast-27B (0.575), while beating SOAP by $+12.1$ points at Top-3 and $+15.5$ points at Top-5. On TE-M1, it achieves 0.339 Top-3 and 0.444 Top-5, leading all zero-step-label methods at Top-1 and Top-3 (and beating SOAP and StepFinder at Top-5) while trailing step-supervised ReCast (0.437--0.467 Top-3; 0.530--0.548 Top-5).
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{5.2pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Method & Backbone & \multicolumn{3}{c}{WW-HC ($n{=}58$)} & \multicolumn{3}{c}{TE-M1 ($n{=}90$)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+ &  & Top-1 & Top-3 & Top-5 & Top-1 & Top-3 & Top-5 \\
+\midrule
+Uniform Random & --- & 0.055 & 0.165 & 0.254 & 0.050 & 0.151 & 0.252 \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Step-Supervised Methods}} \\
+StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & 0.190 & 0.333 & 0.443 & 0.193 & 0.359 & 0.437 \\
+ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & 0.218 & 0.425 & 0.494 & 0.259 & 0.367 & 0.433 \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & 0.299 & 0.448 & 0.529 & \textbf{0.289} & 0.437 & \textbf{0.548} \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & \textbf{0.333} & 0.460 & \textbf{0.575} & 0.270 & \textbf{0.467} & 0.530 \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods}} \\
+MASPrism \cite{liu2026masprism,jin2026recast} & Qwen3-0.6B & 0.052 & 0.190 & 0.362 & 0.078 & 0.233 & 0.311 \\
+OAT (ReCast-2K) \cite{yeh2026oat,jin2026recast} & Qwen3.5-27B & 0.052 & 0.178 & 0.293 & 0.174 & 0.304 & \underline{0.459} \\
+OAT$^\dagger$ (synthetic-trajectories) \cite{yeh2026oat} & Qwen3.5-27B & 0.086 & 0.218 & 0.305 & 0.089 & 0.226 & 0.296 \\
+SOAP$^\dagger$ (synthetic-trajectories) \cite{do2026soap} & Qwen3.5-9B & 0.259 & 0.362 & 0.414 & 0.200 & 0.333 & 0.400 \\
+Math Warm-Start (0-shot) & Qwen3.5-9B & 0.103 & 0.155 & 0.224 & 0.156 & 0.256 & 0.378 \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \underline{0.293} & \underline{\textbf{0.483}} & \underline{0.569} & \underline{0.239} & \underline{0.339} & 0.444 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Top-1, Top-3, and Top-5 accuracy for ranking-capable methods on WW-HC and TE-M1.} $^\dagger$Reproduced by us on synthetic-trajectories; unmarked baseline results are quoted from \cite{jin2026recast}. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
+\label{tab:topk}
+\end{table}
+
+\noindent
+\begin{minipage}[t]{0.57\linewidth}\vspace{0pt}
+\textbf{Effect of Shared-Prefix Sibling Contrast.} Figure~\ref{fig:sibling} isolates $\mathcal{L}_{\mathrm{prefix}}$ by comparing Bottom-$k$ Mean MIL alone ($\lambda{=}0$) against adding shared-prefix sibling contrast ($\lambda{=}0.25$) under identical data, initialization, and optimization on a matched single seed (hence differing slightly from the two-seed means in Tables~\ref{tab:results}--\ref{tab:topk}). Adding $\mathcal{L}_{\mathrm{prefix}}$ raises OOD Top-1 accuracy by $+3.4$ points on WW-HC ($0.276\to 0.310$) and $+5.6$ points on TE-M1 ($0.222\to 0.278$), confirming that contrasting mixed-outcome siblings over their shared prefix improves attribution beyond bag-level MIL alone.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.39\linewidth}\vspace{0pt}
+\centering
+\includegraphics[width=\linewidth]{figs/sibling_contrast_ablation.pdf}
+\captionof{figure}{\textbf{Ablation of $\mathcal{L}_{\mathrm{prefix}}$ on WW-HC and TE-M1} (matched single seed). Adding $\mathcal{L}_{\mathrm{prefix}}$ ($\lambda{=}0.25$) improves OOD Top-1 accuracy by $+3.4$ points on WW-HC and $+5.6$ points on TE-M1.}
+\label{fig:sibling}
+\end{minipage}
+
+\newpage
+\begin{thebibliography}{15}\setlength{\itemsep}{0.5pt}\scriptsize
+\bibitem{chen2026traceelephant} M.~Chen et al., \emph{Seeing the Whole Elephant: A Benchmark for Failure Attribution in LLM-based Multi-Agent Systems (TraceElephant)}, ACL 2026, arXiv:2604.22708.
+\bibitem{dietterich1997mil} T.~G.~Dietterich, R.~H.~Lathrop, and T.~Lozano-P\'erez, \emph{Solving the Multiple Instance Problem with Axis-Parallel Rectangles}, Artificial Intelligence, 89(1--2):31--71, 1997.
+\bibitem{do2026soap} N.-T.~Do, J.~Fang, B.~Li, Z.~Fang, and S.~Du, \emph{Can Failed Trajectories Reveal Where Agents Go Wrong? Agentic Failure Attribution Without Step-Level Labels (SOAP)}, arXiv:2610.13105, 2026.
+\bibitem{duan2025} R.~Duan et al., \emph{ActPRM: Efficient Process Reward Model Training via Active Learning}, arXiv:2504.10559, 2025.
+\bibitem{jiang2026ascon} S.~Jiang et al., \emph{ASCon: A Direction-Aware Reciprocal Agent--Step Contextualization Model for Failure Attribution in Multi-Agent Systems}, arXiv:2608.10646, 2026.
+\bibitem{jin2026recast} W.~Jin et al., \emph{ReCast: Attribution-Oriented Step Representation Learning for LLM-Based Agent Systems}, ICLR 2027, arXiv:2610.11334, 2026.
+\bibitem{liu2026masprism} Y.~Liu et al., \emph{MASPrism: Lightweight Failure Attribution for Multi-Agent Systems Using Prefill-Stage Signals}, arXiv:2605.07509, 2026.
+\bibitem{sun2026sdbl} K.~Sun et al., \emph{Scope Delineation Before Localization: A Two-Stage Framework for Enhancing Failure Attribution in Multi-Agent Systems}, AAAI 2026, pp.~33108--33116.
+\bibitem{wang2026chief} Y.~Wang et al., \emph{From Flat Logs to Causal Graphs: Hierarchical Failure Attribution for LLM-Based Multi-Agent Systems}, arXiv:2602.23701, 2026.
+\bibitem{yeh2026oat} S.~Yeh et al., \emph{Tracing Agentic Failure from the Flow of Success}, arXiv:2607.12747, 2026.
+\bibitem{zhang2025whowhen} S.~Zhang et al., \emph{Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems (Who\&When)}, ICML 2025, arXiv:2505.00212.
+\bibitem{zhang2026agentracer} G.~Zhang et al., \emph{AgenTracer: Who Is Inducing Failure in the LLM Agentic Systems?}, ICLR 2026, pp.~11377--11399.
+\bibitem{zhu2026stepfinder} T.~Zhu et al., \emph{StepFinder: A Temporal Semantic Framework for Failure Attribution in Multi-Agent Systems}, KDD 2026, pp.~6946--6957.
+\end{thebibliography}
+
+\end{document}

@@ -68,9 +68,9 @@ params:
       prefix_horizon_trim_last: false
       mask_last_step_in_train_pool: false
       seed: 20261220
-    # Arm 4: Surgically cleaned cur5 (2,982 traces, last_token, 16k ctx) - Seed 2
-    cur5clean_last_prefbt025_s2:
-      train_file: assets/experiments/c009_agentic_mil_v2/consolidated_recipe_v1/cur5clean_balanced.jsonl
+    # Arm 4: Scaled-up noise-free cur5 (3,242 post-audit v2 traces, no per-source cap, last_token, 16k ctx) - Seed 1
+    cur5scale_last_prefbt025_s1:
+      train_file: assets/experiments/c009_agentic_mil_v2/cur5_last_token_robust_v1/cur5scale_clean.jsonl
       pooling_mode: last_token
       objective: sym_botk_mean
       topk: 3
@@ -78,4 +78,4 @@ params:
       prefix_horizon_bt: true
       prefix_horizon_trim_last: false
       mask_last_step_in_train_pool: false
-      seed: 20261219
+      seed: 20261218

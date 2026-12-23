@@ -69,6 +69,7 @@ VALID_POOLING_MODES = (
 )
 
 VALID_OBJECTIVES = (
+    "mean",
     "softmin",
     "sym_botk_softmin",
     "sym_botk_mean",
@@ -305,6 +306,12 @@ def pool_step_logits(
     valid_mask: torch.Tensor | None = None,
 ) -> torch.Tensor:
     """Pool step validity logits z_t into a scalar bag logit using a strictly symmetric MIL aggregator."""
+    if objective == "mean":
+        if valid_mask is not None:
+            m = valid_mask.to(dtype=z.dtype)
+            denom = m.sum().clamp_min(1.0)
+            return (z * m).sum() / denom
+        return z.mean()
     if objective == "softmin":
         return softmin_lse_pool(z, kappa=kappa, valid_mask=valid_mask)
     if objective == "sym_botk_softmin":

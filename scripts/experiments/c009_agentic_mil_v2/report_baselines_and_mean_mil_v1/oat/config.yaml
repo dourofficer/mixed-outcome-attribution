@@ -1,0 +1,36 @@
+setup:
+  dataset:
+    - agentic_trajectories_v2_curations_v1
+    - agentic_eval_benchmarks_v1
+  model:
+    - qwen35_27b_reasoning_critic_v1
+    - qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  train_file: assets/experiments/c009_agentic_mil_v2/cur5_scale_and_anticascade/cur5_max_clean_balanced.jsonl
+  eval_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/eval
+  backbones:
+    qwen35_27b:
+      model_setup_id: qwen35_27b_reasoning_critic_v1
+    qwen35_9b:
+      model_setup_id: qwen35_9b_lora_longctx_v1
+  train_max_seq_len: 16384
+  eval_max_seq_len: 32768
+  drop_leading_user_step: true
+  drop_final_answer_turn: false
+  use_canonical_agents: true
+  strip_terminate: true
+  extract_shard_size: 250
+  val_frac: 0.2
+  latent_dim: 64
+  lr: 1.0e-4
+  weight_decay: 1.0e-5
+  batch_size: 32
+  max_epochs: 300
+  patience: 20
+  coral_eps: 1.0e-4
+  seeds: [6, 20, 42]
+  smoke_pass_n: 40
+  smoke_eval_n: 6
+  smoke_max_seq_len: 4096
+  smoke_epochs: 3

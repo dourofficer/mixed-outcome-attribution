@@ -1,0 +1,31 @@
+setup:
+  dataset:
+    - agentic_eval_benchmarks_v1
+  metric: agentic_topk_hit_v1
+params:
+  embed_model: /export/home3/thanhdo/hub/Qwen/Qwen3-Embedding-0.6B
+  eval_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/eval
+  wwpro_path: ../failure-attribution-research/data/attribution/who_and_when_pro/data/text.jsonl
+  recast_dir: third_party/ReCast/data/train_labeled/captain-runs-gaia-ds-v4-flash
+  tracertraj_dir: ../failure-attribution-research/data/attribution/tracertraj/extracted/agentracer-data-v1.0.0
+  seeds: [6, 20, 42]
+  eval_levels: [L0_raw, L4_keep_te]
+  l0_agent_normalize: standardize
+  val_frac: 0.10
+  embed_batch_size: 32
+  embed_max_tokens: 24576
+  runs:
+    - train_dataset: wwpro_m1_clean
+      preset: recast_f3
+    - train_dataset: wwpro_m1_clean
+      preset: stepfinder_hc
+    - train_dataset: recast_clean
+      preset: recast_f3
+    - train_dataset: wwpro_m1_plus_recast_clean
+      preset: recast_f3
+    - train_dataset: tracertraj_clean
+      preset: recast_f3
+    - train_dataset: pooled_clean
+      preset: recast_f3
+    - train_dataset: pooled_clean
+      preset: stepfinder_hc

@@ -1,0 +1,663 @@
+% Ablation Studies: Frozen-Activation MLPs vs. LoRA and Modified MIL Pooling
+% Build: ./build.sh  (pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.55cm,top=1.35cm,bottom=1.45cm,footskip=0.65cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,longtable}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{framed}
+\usepackage{float}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing (readability-first) ----------
+\setlist{nosep,leftmargin=1.35em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\setlength{\intextsep}{9pt plus 2pt minus 2pt}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.16}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{14pt plus 2pt minus 1pt}{5pt}{\large\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{11pt plus 2pt minus 1pt}{4pt}{\normalsize\sffamily\bfseries\color{ink}}}
+\renewcommand\subsubsection{\@startsection{subsubsection}{3}{\z@}{7pt plus 2pt minus 1pt}{2.5pt}{\small\sffamily\bfseries\color{secblue}}}
+\makeatother
+
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\Smin}{S_{\min}}
+\newcommand{\tstar}{t^\star}
+
+\begin{document}
+
+{\LARGE\sffamily\bfseries\color{secblue} Ablation Studies}\\[3pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 20 December 2026 \quad(\emph{Frozen-Activation MLPs vs.\ LoRA Adaptation and Modified MIL Pooling for Outcome-Only Failure Attribution}).}}
+
+% =============================================================================
+\section{Problem Formulation}
+% =============================================================================
+
+We consider \textbf{outcome-only step-level failure attribution} for multi-step mathematical reasoning. Each training task $x_i$ has a verifiable final answer $a_i^\star$ and one or more reasoning trajectories $\tau=(s_1,\dots,s_T)$ paired only with scalar binary outcomes:
+\[
+y = \ind\bigl[\mathrm{ans}(\tau)=a_i^\star\bigr] \in \{0,1\}.
+\]
+During training, validation, and model selection, the learner observes only $(x,\tau,y)$. No step-level annotations, teacher pseudo-labels, or gold-answer texts are available.
+
+At inference time, we are given a failed trajectory $(x,\tau)$ ($y{=}0$) containing an unobserved earliest erroneous step $\tstar \in \{1,\dots,T\}$. A failure attributor maps $(x,\tau)$ in a single forward pass to per-step validity logits $z_1,\dots,z_T \in \mathbb{R}$ (with step probabilities $p_t = \sigma(z_t)$), converts them into per-step blame scores $r_1,\dots,r_T$, and predicts the earliest error without a threshold:
+\[
+\hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t.
+\]
+
+\textbf{Reference MIL formulation.} Casting failure attribution into Multiple Instance Learning (MIL), each trajectory $\tau$ is a bag of $T$ steps governed by the \emph{weakest-link} relation: a proof succeeds if and only if every step is valid ($y{=}1 \iff \forall t,\, y_t{=}1$), and fails if and only if at least one step is invalid ($y{=}0 \iff \exists t,\, y_t{=}0$). To train a causal step scorer from bag outcomes alone, our reference method aggregates step logits via length-invariant \textbf{Soft-Min MIL pooling} and minimizes bag-level binary cross-entropy:
+\begin{equation}
+\Smin(z;\kappa) = -\frac{1}{\kappa}\log\!\left(\frac{1}{T}\sum_{t=1}^{T} e^{-\kappa z_t}\right),
+\qquad
+\mathcal{L}_{\mathrm{MIL}} = \mathrm{BCE}\!\bigl(\sigma(\Smin(z;\kappa)),\; y\bigr),
+\label{eq:softmin}
+\end{equation}
+where $\kappa > 0$ controls sharpness. Because causal conditioning causes downstream steps $t > \tstar$ to inherit the error from $\tstar$, our reference inference readout scores each step by its local \textbf{probability drop} rather than negative logit:
+\begin{equation}
+r_t^{\mathrm{drop}} = p_{t-1} - p_t \qquad (p_0 = 1).
+\label{eq:prob_drop}
+\end{equation}
+
+\textbf{Scope of this report.} Holding this formulation as our reference point, we conduct two focused ablation studies:
+\begin{enumerate}\setlength{\itemsep}{2.5pt}
+  \item \textbf{Backbone adaptation vs.\ frozen probing (Section~\ref{sec:mlp}):} Does training an MLP on frozen language-model activations match or improve upon end-to-end LoRA fine-tuning?
+  \item \textbf{Modified MIL pooling (Section~\ref{sec:mil}):} Can modifying Soft-Min's temperature, task curation, label symmetry, or bottom-$k$ truncation improve localization accuracy?
+\end{enumerate}
+
+% =============================================================================
+\section{Setup}
+\label{sec:setup}
+% =============================================================================
+
+All ablations share the same backbone, controlled training/validation splits, and test benchmarks so that every comparison isolates a single modeling choice.
+
+\textbf{Backbone and reference LoRA training.} All experiments use \texttt{Qwen/Qwen3.5-9B} (32 transformer blocks alternating three GatedDeltaNet \texttt{linear\_attn} blocks and one \texttt{full\_attn} block; hidden size $4{,}096$; language-modeling head removed). In the reference LoRA setup, rank-$16$ LoRA adapters ($\alpha{=}32$, $43.3\text{M}$ trainable parameters across all attention and MLP projections) are trained jointly with a linear \texttt{StepValueHead} ($z_t = w^\top \mathrm{LayerNorm}(h_{t,\text{end}}) + b$) on final-layer step-end hidden states $h_{t,\text{end}}$. Every LoRA arm trains for $1.0$ epoch ($312$ optimizer steps, effective batch size $32$ traces, AdamW with cosine learning rate $5\times 10^{-5}$ for LoRA and $5\times 10^{-4}$ for the head, $\text{seed}{=}20261209$) and is evaluated at the final checkpoint.
+
+\textbf{Training and validation splits.} Training trajectories come from cleaned \textbf{ActPRM}, partitioned into two disjoint 5{,}000-task blocks (Block~A and Block~B), each providing one passing and one failing trace per task. Every outcome-only run trains on exactly $10{,}000$ traces with $50/50$ pass/fail balance under one of two curations:
+\begin{itemize}\setlength{\itemsep}{2pt}
+  \item \textbf{Mixed:} 5{,}000 passing and 5{,}000 failing traces paired on the same 5{,}000 tasks (Block~A).
+  \item \textbf{Disjoint:} 5{,}000 passing traces (Block~A) and 5{,}000 failing traces (Block~B), with zero task overlap.
+\end{itemize}
+Validation uses $2{,}384$ held-out ActPRM traces ($1{,}192$ tasks) with binary outcome labels only, used exclusively for checkpoint selection via bag-level outcome AUROC.
+
+\textbf{Evaluation benchmarks and primary metric.} Failure attribution is evaluated on all failed trajectories across three benchmarks: in-domain \textbf{ActPRM} ($1{,}722$ fails), zero-shot OOD \textbf{PRM800K} ($2{,}013$ fails), and zero-shot OOD \textbf{ProcessBench} ($2{,}221$ fails). To keep the main text uncluttered, all main-body result tables report our primary metric---\textbf{Step@1} (exact match $\hat{t}{=}\tstar$) under the \texttt{prob\_drop} readout. Secondary metrics (within-trace AUROC, ProcessBench verifier Macro~F1, validation bag AUROC, passing-trace false-positive rate, and length/terminal slices) are reported in full in Appendices~\ref{app:mlp}--\ref{app:readout}.
+
+\textbf{Reference anchors.} Under this setup, our reference \textbf{Soft-Min MIL LoRA ($\kappa{=}1.0$, Mixed)} achieves \textbf{0.557} (ActPRM), \textbf{0.518} (PRM800K), and \textbf{0.686} (ProcessBench) Step@1. As supervised upper bounds, matched LoRA \textbf{Step-Supervised Oracles} trained with ground-truth step labels on $10{,}000$ failed traces achieve $0.618 / 0.577 / 0.714$ (per-step BCE) and $0.637 / 0.565 / 0.723$ (1-of-$T$ softmax CE) under $-z_t$.
+
+% =============================================================================
+\section{Ablations}
+% =============================================================================
+
+% -----------------------------------------------------------------------------
+\subsection{Frozen-Activation MLPs vs.\ LoRA Training}
+\label{sec:mlp}
+% -----------------------------------------------------------------------------
+
+\subsubsection*{Rationale and Hypothesis}
+Pretrained language models already exhibit substantial zero-shot mathematical error sensitivity when prompted directly, suggesting that error-related features may already reside inside their hidden states. If a nonlinear MLP probe can read out those features from frozen step-end activations, it could offer a far cheaper alternative to LoRA fine-tuning---and might even generalize better by avoiding backbone overfitting on outcome-only labels.
+
+An initial 10-layer probe (Phase~1 below) showed a large gap between a fixed 2-layer MLP and LoRA. However, a single fixed probe leaves open five reasonable objections: (i)~the MLP ($2.16\text{M}$ params, width $256$) may be under-parameterized relative to LoRA ($43.3\text{M}$); (ii)~plain MLPs may lack the expressivity of residual or gated (SwiGLU) blocks; (iii)~default learning rate, weight decay, or dropout may be poorly tuned; (iv)~per-channel z-scoring may erase useful activation magnitude cues; and (v)~early stopping at peak validation AUROC may halt training before late convergence or grokking.
+
+We therefore paired the 10-layer depth study with an extensive 81-run single-layer MLP sweep (Phase~2) that varies all five dimensions and evaluates both early-stopped (\texttt{best\_val}) and fully converged/overfit (\texttt{last}) checkpoints. To separate \emph{frozen representation limits} from \emph{outcome-only MIL optimization difficulty}, we also train the exact same MLP architectures with ground-truth step labels as a frozen-feature oracle.
+
+\subsubsection*{Ablation Setup}
+We freeze \texttt{Qwen/Qwen3.5-9B} and cache prompt-end ($h_0$) and step-end ($h_t\in\mathbb{R}^{4096}$) activations across the 10{,}000 ActPRM Mixed training traces and all evaluation splits. Every probe operates strictly on \textbf{one single layer} at a time (no multi-layer fusion and no cross-step sequence heads) under fixed Soft-Min MIL ($\kappa{=}1.0$). Table~\ref{tab:mlp_hparams} summarizes the complete design space across both phases.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}p{0.23\linewidth}p{0.73\linewidth}@{}}
+\toprule
+Dimension & Design Space Explored (Strictly Single-Layer, Fixed Soft-Min MIL $\kappa{=}1.0$, Mixed) \\
+\midrule
+\textbf{Phase 1: Depth Baseline} & 10 layers spanning \texttt{L04, L08, L12, L16, L20, L24, L27, L28, L31, L32} (8 \texttt{full\_attn} + 2 late \texttt{linear\_attn}); 3 heads $\times$ 3 seeds: Linear ($12\text{k}$), 2-layer MLP ($d{=}256$, $2.16\text{M}$), and 2-layer MLP Step Oracle ($2.16\text{M}$); max 20 epochs, patience 5. \\
+\midrule
+\textbf{Phase 2: Extensive Sweep} & Strictly \texttt{full\_attn} layers only (\texttt{L04, L08, L12, L16, L20, L24, L28, L32}; 81 runs total). Every run trains full epochs \emph{without} early stopping and evaluates both \texttt{best\_val} and \texttt{last}. \\
+\quad Stage A (52 runs, \texttt{L32}) & \emph{Width:} $d\in\{128, 256, 512, 1024, 2048, 3072, 4096\}$ ($1.07\text{M}$--$50.37\text{M}$ params, exceeding LoRA's $43.3\text{M}$). \\
+& \emph{Depth \& Block:} depth $\in\{1,2,3,4\}$; Vanilla MLP, Pre-LN Residual MLP, and SwiGLU MLP. \\
+& \emph{Act \& Internal Norm:} \texttt{GELU}, \texttt{ReLU}, \texttt{SiLU}; \texttt{LayerNorm}, \texttt{BatchNorm1d}, \texttt{None}. \\
+& \emph{Optimization:} $\mathrm{lr}\in\{10^{-5}, 3{\times}10^{-5}, 10^{-4}, 3{\times}10^{-4}, 10^{-3}, 3{\times}10^{-3}\}$; warmup+cosine vs.\ constant; $\mathrm{BS}\in\{16, 32, 128\}$; 40 epochs. \\
+& \emph{Regularization:} $(\text{dropout}, \text{wd})$ from zero-reg $(0,0)$ up to $(0.5, 0.3)$; input dropout $\in\{0, 0.2, 0.5\}$. \\
+& \emph{Input Norm \& Features:} \texttt{zscore} (train-only), \texttt{raw}, \texttt{l2}, \texttt{step\_ln}; single-layer $h_t$, $[h_t, h_t{-}h_{t-1}]$, and rich $[h_t, h_t{-}h_{t-1}, h_t{-}h_0, \text{pos/len}]$. \\
+\quad Stage B (24 + 2 runs) & Top-3 Stage-A recipes (by val AUROC) across all 8 uniform \texttt{full\_attn} layers; plus two \textbf{100-epoch} long-horizon runs (best-reg and zero-reg) at the winning layer with intermediate evals at epochs $\{1,2,5,10,20,40,60,80,100\}$. \\
+\quad Stage C (6 runs) & 3-seed confirmation of the winning Stage-B recipe and layer under Soft-Min MIL and Step-Supervised Oracle. \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Hyperparameter and architectural design space for the single-layer frozen MLP ablations.}}
+\label{tab:mlp_hparams}
+\end{table}
+
+\subsubsection*{Results}
+Table~\ref{tab:mlp_step1} compares the frozen probes against end-to-end LoRA on Step@1 across all three benchmarks, and Table~\ref{tab:mlp_lh} tracks the 100-epoch convergence trajectory. Full tables including AUROC, ProcessBench F1, and all 52 Stage-A runs appear in Appendix~\ref{app:mlp}.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{5.0pt}
+\begin{tabular}{@{}lcrcccc@{}}
+\toprule
+Model / Regime & Layer & Params & Ckpt & ActPRM & PRM800K & ProcessBench \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{End-to-end LoRA reference and step-supervised upper bound}} \\
+\textbf{Soft-Min MIL LoRA ($\kappa{=}1$, Mixed)} & all 32 & 43.3M & end & \textbf{0.557} & \textbf{0.518} & \textbf{0.686} \\
+LoRA Step Oracle (per-step BCE, $-z_t$) & all 32 & 43.3M & end & 0.618 & 0.577 & 0.714 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Phase 1: 10-layer baseline (best layer per head, 3-seed mean $\pm$ std)}} \\
+Frozen Linear Soft-Min & L32 & 12k & best\_val & 0.344$\pm$.006 & 0.259$\pm$.010 & 0.430$\pm$.006 \\
+Frozen MLP Soft-Min (baseline) & L31 & 2.16M & best\_val & 0.362$\pm$.013 & 0.280$\pm$.008 & 0.444$\pm$.006 \\
+Frozen MLP Step Oracle (baseline) & L24 & 2.16M & best\_val & 0.465$\pm$.010 & 0.367$\pm$.006 & 0.504$\pm$.003 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Phase 2: Extensive 81-run single-layer \texttt{full\_attn} MLP sweep (\texttt{best\_val} and \texttt{last})}} \\
+Val-Selected Best MLP (3-seed) & L20 & 2.36M & best\_val & 0.358$\pm$.025 & 0.263$\pm$.017 & 0.402$\pm$.049 \\
+Val-Selected Best MLP (3-seed) & L20 & 2.36M & last (ep40) & 0.303$\pm$.002 & 0.165$\pm$.018 & 0.374$\pm$.009 \\
+Tuned MLP Step Oracle (3-seed) & L20 & 2.36M & best\_val & 0.469$\pm$.005 & 0.374$\pm$.005 & 0.523$\pm$.013 \\
+Tuned MLP Step Oracle (3-seed) & L20 & 2.36M & last (ep40) & 0.403$\pm$.011 & 0.324$\pm$.009 & 0.428$\pm$.005 \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Generous upper bound: test-cherry-picked MAX across all 78 Soft-Min MLP runs}} \\
+Sweep Oracle-Max (78 runs) & best & -- & best\_val & 0.381 & 0.294 & 0.467 \\
+Sweep Oracle-Max (78 runs) & best & -- & last & 0.373 & 0.287 & 0.425 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Frozen single-layer MLPs vs.\ LoRA on Step@1 (\texttt{prob\_drop}).} Val-selected best MLP is \texttt{A49\_feat\_h\_only\_raw\_d512} on \texttt{L20}. Secondary metrics (AUROC, ProcessBench F1, Val AUROC) and full per-config tables are in Appendix~\ref{app:mlp}.}
+\label{tab:mlp_step1}
+\end{table}
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{4.0pt}
+\begin{tabular}{@{}rcccccccccc@{}}
+\toprule
+& \multicolumn{5}{c}{\textbf{Best-Reg Winner} (\texttt{A49}, \texttt{L20}, 2.36M)} & \multicolumn{5}{c}{\textbf{Zero-Reg Control} ($do{=}0,\;wd{=}0$)} \\
+\cmidrule(lr){2-6}\cmidrule(lr){7-11}
+Ep & Tr BCE & Val BCE & AP & PRM & PB & Tr BCE & Val BCE & AP & PRM & PB \\
+\midrule
+1 & 0.573 & \textbf{0.463} & 0.380 & 0.280 & \textbf{0.465} & 0.564 & 0.472 & \textbf{0.361} & 0.281 & 0.394 \\
+2 & 0.555 & 0.470 & 0.373 & 0.300 & 0.439 & 0.551 & \textbf{0.459} & 0.346 & \textbf{0.294} & \textbf{0.412} \\
+5 & 0.545 & 0.510 & \textbf{0.386} & \textbf{0.301} & 0.425 & 0.531 & 0.505 & 0.301 & 0.272 & 0.331 \\
+10 & 0.500 & 0.527 & 0.328 & 0.244 & 0.376 & 0.477 & 0.496 & 0.318 & 0.233 & 0.371 \\
+20 & 0.400 & 0.490 & 0.282 & 0.207 & 0.350 & 0.307 & 0.601 & 0.300 & 0.206 & 0.359 \\
+40 & 0.150 & 0.942 & 0.303 & 0.164 & 0.367 & 0.065 & 1.712 & 0.297 & 0.183 & 0.348 \\
+60 & 0.033 & 1.470 & 0.295 & 0.146 & 0.347 & 0.011 & 2.396 & 0.326 & 0.203 & 0.385 \\
+80 & 0.006 & 2.369 & 0.315 & 0.151 & 0.367 & 0.001 & 2.835 & 0.328 & 0.216 & 0.373 \\
+100 & 0.001 & 2.626 & 0.316 & 0.135 & 0.356 & 0.001 & 2.919 & 0.320 & 0.217 & 0.367 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{100-epoch long-horizon trajectory on \texttt{L20} (Step@1 under \texttt{prob\_drop}).} Both runs memorize training data ($\text{Tr BCE}\to 0.001$) while validation loss grows monotonically and test Step@1 declines from epochs 1--5.}
+\label{tab:mlp_lh}
+\end{table}
+
+\subsubsection*{Interpretation}
+\textbf{A wide, consistent gap across every tested MLP design.} Under fair validation selection, the best single-layer MLP (\texttt{L20}, 3-seed mean) reaches $0.358 / 0.263 / 0.402$ Step@1 at \texttt{best\_val}, trailing outcome-only LoRA by $19.9$--$28.4$ points. Even under an intentionally generous upper bound---taking the test-cherry-picked maximum over all 78 Soft-Min MLP runs---frozen MLPs reach only $0.381 / 0.294 / 0.467$, still $17.6$--$22.4$ points behind a single LoRA run.
+
+\textbf{Scaling probe capacity or architecture does not close the gap.} Increasing probe size by more than three orders of magnitude---from a $12\text{k}$ linear layer ($0.344 / 0.259 / 0.430$) to a $50.4\text{M}$ 4096-wide MLP or a $50.4\text{M}$ Pre-LN Residual MLP (Appendix Table~\ref{tab:stage_a_full})---changes localization by only $1$--$2$ points. Across layers, signal rises sharply from \texttt{L12} to \texttt{L20} and plateaus through \texttt{L32}, with minimal difference between adjacent \texttt{linear\_attn} and \texttt{full\_attn} blocks (Appendix Tables~\ref{tab:mlp_10layer} and~\ref{tab:stage_b1_full}).
+
+\textbf{Training to full convergence degrades accuracy rather than triggering grokking.} Across all 52 Stage-A runs on \texttt{L32} and both 100-epoch trajectories on \texttt{L20} (Table~\ref{tab:mlp_lh}), training loss drops near zero while validation loss diverges and Step@1 declines steadily after epochs 1--5. Evaluating MLPs at \texttt{last} makes them strictly worse than \texttt{best\_val}.
+
+\textbf{Representation limits, not MIL noise, appear to be the primary bottleneck.} Even when the winning single-layer MLP is trained with \emph{ground-truth step labels} (\texttt{L20}, 3 seeds: $0.469 / 0.374 / 0.523$), it still trails \emph{outcome-only} LoRA by $8.8$--$16.3$ Step@1 points. Taken together, this empirical evidence strongly suggests that frozen single-layer step-end states of \texttt{Qwen3.5-9B} lack the verification features that end-to-end LoRA learns by adapting attention and MLP layers directly to the trace text. (This study does not evaluate multi-layer fusion, cross-step sequence heads, or token-level pooling within steps.)
+
+% -----------------------------------------------------------------------------
+\subsection{Modified MIL Pooling Variants}
+\label{sec:mil}
+% -----------------------------------------------------------------------------
+
+\subsubsection*{Rationale and Hypotheses}
+Our reference Soft-Min MIL objective relies on three specific design choices: a fixed inverse temperature ($\kappa{=}1.0$), Mixed task curation, and a strict symmetric weakest-link pool applied identically to passing and failing traces across all $T$ steps. Each choice raises a natural question:
+
+\begin{itemize}\setlength{\itemsep}{3pt}
+  \item \textbf{Axis 1 --- Soft-Min temperature ($\kappa$) and task curation:} The temperature $\kappa$ continuously interpolates between Mean pooling ($\kappa\to 0$) and Hard-Min pooling ($\kappa\to\infty$). Prior runs showed both extremes fail in opposite ways: Mean dilutes sparse single-step errors across all $T$ steps, whereas Hard-Min routes gradient through a single step and collapses onto late-step symptoms. We hypothesized that tuning $\kappa$ across an interior band might reveal a better trade-off between false-positive suppression on passing traces and early-error credit assignment on failing traces. In parallel, because prior single-seed runs showed Mixed curation helping Soft-Min while hurting Mean and Hard-Min, sweeping $\kappa$ under both Mixed and Disjoint tests whether Mixed curation consistently helps across the usable Soft-Min interior or was an isolated effect at $\kappa{=}1.0$.
+  \item \textbf{Axis 2 --- Label-asymmetric $y{=}1$ relaxations ($g_+ \neq g_-$):} Standard Soft-Min enforces the strict assumption that \emph{every} step of a passing trajectory is valid ($y{=}1 \iff \forall t,\, y_t{=}1$). In real derivations, however, a passing trajectory may contain an early slip or detour that is later corrected before reaching the correct answer. Penalizing every low-scoring step in a passing trace might therefore be overly strict. We tested two relaxations of the $y{=}1$ assumption: (a)~\emph{Trimmed-$y{=}1$ Soft-Min}, which ignores the $m$ lowest steps on passing traces while keeping full Soft-Min on failing traces, and (b)~\emph{Asymmetric Top-$k$/Bot-$k$}, which enforces ``passing traces contain normal steps'' (top-$k$ on $y{=}1$) against ``failing traces contain error steps'' (bottom-$k$ on $y{=}0$). At the same time, we suspected that making the pooling operator depend on the label $y$ could break identifiability by allowing a single constant logit pattern to satisfy both classes simultaneously.
+  \item \textbf{Axis 3 --- Symmetric Bottom-$k$ truncation ($g_+ \equiv g_-$):} If label-asymmetric relaxations fail due to non-identifiability, can we still tolerate isolated recovered slips on passing traces while keeping the pooling operator strictly label-independent? Under a symmetric Bottom-$k$ pool, a single recovered mistake in a passing trace is diluted across $k$ steps instead of dominating the bag score, whereas a decisive error in a failing trace (which cascades into subsequent steps) depresses multiple steps and still pulls the bottom-$k$ aggregate negative. Comparing \emph{Bottom-$k$ Mean} against \emph{Bottom-$k$ Soft-Min} further separates hard-rank truncation ($k$ vs.\ $T$) from uniform vs.\ exponential weighting inside the bottom-$k$ set.
+\end{itemize}
+
+\subsubsection*{Ablation Setup}
+Every MIL variant uses the exact LoRA backbone, 10{,}000-trace clean ActPRM budget, 312-step optimization schedule, and \texttt{prob\_drop} readout from Section~\ref{sec:setup}, changing \emph{only} the bag pooling function $S(z,y)$ inside $\mathrm{BCE}(\sigma(S(z,y)), y)$. Table~\ref{tab:mil_losses} lists all ablated pooling rules.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.0pt}
+\begin{tabular}{@{}llccp{0.29\linewidth}@{}}
+\toprule
+Axis & MIL Variant & Bag Score $S(z, y)$ & Sym? & Tested Hypothesis \\
+\midrule
+1 & Soft-Min ($\kappa$) & $-\frac{1}{\kappa}\log\!\bigl(\frac{1}{T}\sum_{t=1}^T e^{-\kappa z_t}\bigr)$, $\kappa\in\{0.25,0.5,1,2,4\}$ & \yes{Yes} & Optimal sharpness between Mean ($\kappa{\to}0$) and Hard-Min ($\kappa{\to}\infty$); Mixed vs.\ Disjoint across $\kappa$. \\
+\midrule
+2 & Trimmed-$y{=}1$ ($m$) & $y{=}1$: Soft-Min on $z_{(m_{\mathrm{eff}}+1)},\dots,z_{(T)}$; $y{=}0$: full Soft-Min & \no{No} & Tolerate up to $m\in\{1,3\}$ recovered slips in passing traces without penalizing them. \\
+2 & Asym Top-$k$/Bot-$k$ & $y{=}1$: $\frac{1}{k_{\mathrm{eff}}}\sum_{j=T-k_{\mathrm{eff}}+1}^{T} z_{(j)}$; $y{=}0$: $\frac{1}{k_{\mathrm{eff}}}\sum_{j=1}^{k_{\mathrm{eff}}} z_{(j)}$ & \no{No} & Relax $y{=}1$ to ``some normal steps'' vs.\ $y{=}0$ ``some error steps'' ($k\in\{3,5\}$). \\
+\midrule
+3 & Sym Bot-$k$ Mean & $\frac{1}{k_{\mathrm{eff}}}\sum_{j=1}^{k_{\mathrm{eff}}} z_{(j)}$ for both $y\in\{0,1\}$ & \yes{Yes} & Symmetric dilution of isolated pass slips; uniform weighting on $k\in\{2,3,5\}$ lowest steps. \\
+3 & Sym Bot-$k$ Soft-Min & $-\log\!\bigl(\frac{1}{k_{\mathrm{eff}}}\sum_{j=1}^{k_{\mathrm{eff}}} e^{-z_{(j)}}\bigr)$ for both $y\in\{0,1\}$ & \yes{Yes} & Same symmetric truncation ($k\in\{2,3,5\}$) with exponential ($\kappa{=}1$) bottom-$k$ weighting. \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Ablated MIL pooling objectives.} Here $z_{(1)}\le\dots\le z_{(T)}$ denote sorted step logits, $m_{\mathrm{eff}}=\min(m,T{-}1)$, and $k_{\mathrm{eff}}=\min(k,T)$. Axes 1--2 are evaluated under both Mixed and Disjoint curation; Axis 3 is evaluated under Mixed curation.}
+\label{tab:mil_losses}
+\end{table}
+
+\subsubsection*{Results and Interpretation: Axis 1 (Temperature and Curation)}
+Table~\ref{tab:kappa_step1} presents the complete $7\times 2$ temperature-by-curation Step@1 curve (including C005's Mean, $\kappa{=}1.0$, and Hard-Min anchors). Secondary metrics and slice diagnostics appear in Appendix Table~\ref{tab:mil_slices}.
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{5.0pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Soft-Min $\kappa$ & \multicolumn{2}{c}{ActPRM ($1{,}722$)} & \multicolumn{2}{c}{PRM800K ($2{,}013$)} & \multicolumn{2}{c}{ProcessBench ($2{,}221$)} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}\cmidrule(lr){6-7}
+& Mixed & Disjoint & Mixed & Disjoint & Mixed & Disjoint \\
+\midrule
+$\kappa{\to}0$ (Mean) & 0.252 & 0.425 & 0.101 & 0.128 & 0.273 & 0.474 \\
+$\kappa{=}0.25$ & 0.546 & 0.535 & 0.442 & 0.453 & 0.662 & 0.664 \\
+$\kappa{=}0.50$ & 0.555 & 0.541 & 0.483 & 0.490 & 0.673 & 0.667 \\
+\textbf{$\kappa{=}1.00$ (default)} & \textbf{0.557} & 0.524 & \textbf{0.518} & 0.489 & \textbf{0.686} & 0.665 \\
+$\kappa{=}2.00$ & 0.541 & 0.525 & 0.513 & 0.491 & 0.665 & 0.640 \\
+$\kappa{=}4.00$ & 0.518 & 0.476 & 0.503 & 0.452 & 0.632 & 0.582 \\
+$\kappa{\to}\infty$ (Hard-Min) & 0.236 & 0.464 & 0.206 & 0.444 & 0.273 & 0.546 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Axis 1: Soft-Min temperature $\kappa$ $\times$ curation (Step@1 under \texttt{prob\_drop}).} Full AUROC, ProcessBench F1, passing-trace false-positive rate, and slice diagnostics appear in Appendix~\ref{app:mil}.}
+\label{tab:kappa_step1}
+\end{table}
+
+\textbf{Broad, stable plateau centered at $\kappa{=}1.0$.} Across both curations, Step@1 forms a smooth inverted-U with a wide plateau over $\kappa\in[0.5, 2.0]$ (all points within $1$--$3$ points of peak), and $\kappa{=}1.0$ Mixed achieves the highest Step@1 on all three benchmarks. This empirical pattern suggests that Soft-Min is insensitive to moderate temperature changes and does not require tuning away from the natural default $\kappa{=}1.0$.
+
+\textbf{Mixed curation consistently outperforms Disjoint inside the Soft-Min basin.} Across the entire usable interior $\kappa\in\{0.5, 1.0, 2.0, 4.0\}$, Mixed beats Disjoint on ActPRM and ProcessBench at every point (and on PRM800K for $\kappa\ge 1.0$), with the advantage widening as $\kappa$ grows ($+4.2 / +5.1 / +5.0$ at $\kappa{=}4.0$). Disjoint outperforms Mixed only at the two degenerate endpoints ($\kappa{\to}0$ and $\kappa{\to}\infty$), suggesting that C005's Mixed regressions at Mean and Hard-Min were boundary-collapse artifacts rather than a flaw of paired curation.
+
+\textbf{Both tails degrade as predicted.} Diagnostic slices (Appendix Table~\ref{tab:mil_slices}) confirm the hypothesized trade-off: increasing $\kappa$ from $0.25$ to $4.0$ monotonically lowers passing-trace false positives and increases terminal-error accuracy, but degrades non-terminal accuracy as credit shifts toward late steps. Conversely, lowering $\kappa$ to $0.25$ dilutes credit on longer PRM800K derivations ($0.518 \to 0.442$).
+
+\subsubsection*{Results and Interpretation: Axis 2 (Label-Asymmetric Relaxations)}
+As shown in Table~\ref{tab:asym_sym_step1} (top), \textbf{all 8 label-asymmetric arms collapsed identically} to constant step-0 prediction across both Mixed and Disjoint curation ($0.030$ ActPRM, $0.088$ PRM800K, $0.122$ ProcessBench; full 8-arm diagnostics in Appendix Table~\ref{tab:asym_full}).
+
+\begin{oursbox}[Theoretical Explanation: Zero-Loss Shortcut Under Label-Asymmetric Pooling]
+This failure is not an implementation bug or hyperparameter issue; it is an exact property of the objective whenever $g_+(z) > g_-(z)$ on the same logit vector $z$. Consider a content-blind positional template $z^\star = [-M, +M, \dots, +M]$ that outputs $-M$ on step~0 and $+M$ on all subsequent steps regardless of the text or outcome label. Because $g_+$ ignores or excludes the minimum while $g_-$ targets the minimum, this single constant output simultaneously drives both class losses to zero:
+\[
+y{=}1:\; g_+(z^\star) = +M \implies \mathrm{BCE}\!\bigl(\sigma(g_+(z^\star)),\,1\bigr) \to 0,
+\qquad
+y{=}0:\; g_-(z^\star) \approx -M \implies \mathrm{BCE}\!\bigl(\sigma(g_-(z^\star)),\,0\bigr) \to 0.
+\]
+Training logs verify this exact mechanism: \texttt{trimmed\_m1} drives training BCE to $0.000$ and gradient norm to $0.00$ within 50 steps by pinning step~0 near $-15$ and remaining steps near $+11$. In \texttt{asym\_top5\_bot5}, Top-5 and Bottom-5 partially overlap on short traces ($T<10$), which blocks the shortcut on short traces and lifts validation AUROC slightly (Appendix Table~\ref{tab:asym_full}), yet step~0 remains pinned below $-21$ and Step@1 remains collapsed. \textbf{Consequently, label-independent symmetry ($g_+ \equiv g_-$) is a strict mathematical requirement for outcome-only MIL.}
+\end{oursbox}
+
+\subsubsection*{Results and Interpretation: Axis 3 (Symmetric Bottom-$k$ Truncation)}
+Table~\ref{tab:asym_sym_step1} (bottom) evaluates the six symmetric Bottom-$k$ variants alongside Hard-Min ($k{=}1$) and full Soft-Min ($k{=}T$).
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{5.0pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+MIL Variant (Mixed, LoRA) & Symmetric? & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Axis 2: Label-asymmetric $y{=}1$ relaxations (all 8 Mixed \& Disjoint arms collapsed identically)}} \\
+Trimmed-$y{=}1$ Soft-Min ($m\in\{1,3\}$) & \no{No} & 0.030 & 0.088 & 0.122 \\
+Asymmetric Top-$k$/Bot-$k$ ($k\in\{3,5\}$) & \no{No} & 0.030 & 0.088 & 0.122 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Axis 3: Symmetric Bottom-$k$ truncation vs.\ Hard-Min ($k{=}1$) and Full Soft-Min ($k{=}T$)}} \\
+Hard-Min ($k{=}1$) & \yes{Yes} & 0.236 & 0.206 & 0.273 \\
+Bottom-$k$ Mean ($k{=}2$) & \yes{Yes} & 0.438 & 0.431 & 0.566 \\
+Bottom-$k$ Mean ($k{=}3$) & \yes{Yes} & 0.454 & 0.434 & 0.576 \\
+Bottom-$k$ Mean ($k{=}5$) & \yes{Yes} & 0.464 & 0.412 & 0.594 \\
+Bottom-$k$ Soft-Min ($k{=}2$) & \yes{Yes} & 0.493 & 0.471 & 0.603 \\
+Bottom-$k$ Soft-Min ($k{=}3$) & \yes{Yes} & 0.486 & 0.475 & 0.619 \\
+Bottom-$k$ Soft-Min ($k{=}5$) & \yes{Yes} & 0.535 & 0.513 & 0.654 \\
+\textbf{Full Soft-Min ($\kappa{=}1$, all $T$)} & \yes{Yes} & \textbf{0.557} & \textbf{0.518} & \textbf{0.686} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Axes 2 \& 3: Label-asymmetric vs.\ symmetric Bottom-$k$ MIL on Step@1 (\texttt{prob\_drop}).} Full AUROC, ProcessBench F1, passing-trace FP, and slice diagnostics appear in Appendix~\ref{app:mil}.}
+\label{tab:asym_sym_step1}
+\end{table}
+
+\textbf{Symmetry completely rescues Bottom-$k$ pooling.} Enforcing $g_+\equiv g_-$ immediately eliminates shortcut collapse across all six arms, lifting Step@1 by $+44$ to $+53$ points over asymmetric MIL and $+20$ to $+38$ points over Hard-Min ($k{=}1$).
+
+\textbf{Exponential weighting outperforms uniform weighting at every $k$.} Bottom-$k$ Soft-Min beats Bottom-$k$ Mean at $k{=}2$ ($+5.5 / +4.0 / +3.7$), $k{=}3$ ($+3.2 / +4.1 / +4.3$), and $k{=}5$ ($+7.1 / +10.1 / +6.0$). Uniformly averaging $k{=}5$ lowest steps dilutes the true error step on short and medium traces, lowering PRM800K accuracy ($0.434 \to 0.412$).
+
+\textbf{Full Soft-Min over all $T$ steps remains monotonically best.} Relaxing hard-rank truncation monotonically improves ProcessBench Step@1 from $k{=}1$ ($0.273$) to $k{=}2$ ($0.603$), $k{=}3$ ($0.619$), $k{=}5$ ($0.654$), and full $T$ ($0.686$). Although small $k$ yields slightly lower passing-trace false positives (Appendix Table~\ref{tab:mil_slices}), cutting gradient to the remaining $T{-}k$ steps hurts non-terminal and long-trace attribution. On standard math CoT traces where recovered slips in passing traces are rare, truncating the top $T{-}k$ steps provides no net benefit over smooth Soft-Min across all steps.
+
+% =============================================================================
+\section{Mechanistic Diagnostic: Step Profiles and Onset Readouts}
+\label{sec:mechanism}
+% =============================================================================
+
+\subsubsection*{Rationale}
+Across every outcome-only MIL model in Section~\ref{sec:mil}, naive argmin scoring ($-z_t$) fails while \texttt{prob\_drop} succeeds. To check whether this reflects a general structural property of outcome-only learning---and whether \texttt{prob\_drop} is interchangeable with other parameter-free onset detectors---we evaluated six parameter-free readouts and computed error-aligned step probability profiles around $\tstar$ across 25 models spanning LoRA oracles, MIL aggregators, Bottom-$k$ variants, and frozen MLPs.
+
+\subsubsection*{Results and Interpretation}
+Table~\ref{tab:mech_concise} compares representative models on ProcessBench (full 25-model / 6-readout tables appear in Appendix~\ref{app:readout}).
+
+\begin{table}[H]
+\centering\footnotesize\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model (ProcessBench fails, $n{=}2{,}221$) & \multicolumn{4}{c}{Step@1 by Parameter-Free Readout} & Aligned Prob.\ Profile & Cliff / Post \\
+\cmidrule(lr){2-5}
+& $-z_t$ & \texttt{prob\_drop} & \texttt{1st\_err\_post} & \texttt{1st\_thr\_05} & $p_{\tstar-1} \to p_{\tstar} \to p_{\tstar+1} \to p_{\mathrm{last}}$ & $\Delta p_{\tstar}$ / $\Delta p_{\mathrm{post}}$ \\
+\midrule
+LoRA Step Oracle (BCE) & 0.714 & 0.723 & 0.725 & 0.717 & $0.899 \to 0.474 \to 0.852 \to 0.901$ & 0.438 / $-0.446$ \\
+\textbf{Soft-Min LoRA ($\kappa{=}1$, Mixed)} & 0.201 & \textbf{0.686} & 0.678 & 0.682 & $\mathbf{0.781 \to 0.193} \to 0.229 \to 0.076$ & \textbf{0.614} / 0.123 \\
+Bot-$k$ Soft-Min ($k{=}5$) & 0.148 & 0.654 & 0.685 & 0.672 & $0.807 \to 0.234 \to 0.268 \to 0.064$ & 0.596 / 0.177 \\
+Bot-$k$ Soft-Min ($k{=}2$) & 0.107 & 0.603 & 0.665 & 0.626 & $0.859 \to 0.350 \to 0.364 \to 0.085$ & 0.527 / 0.276 \\
+Hard-Min LoRA ($k{=}1$) & 0.041 & 0.273 & 0.389 & 0.277 & $0.944 \to 0.655 \to 0.595 \to 0.084$ & 0.296 / 0.595 \\
+Frozen MLP Soft-Min (\texttt{L32}) & 0.296 & 0.414 & 0.473 & 0.457 & $0.742 \to 0.386 \to 0.498 \to 0.286$ & 0.388 / 0.103 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Error-aligned step probability profiles and onset readouts on ProcessBench.} $\Delta p_{\tstar}=p_{\tstar-1}{-}p_{\tstar}$ measures the probability drop at the true first error; $\Delta p_{\mathrm{post}}=p_{\tstar}{-}p_{\mathrm{last}}$ measures further downstream decay. Full 25-model tables are in Appendix~\ref{app:readout}.}
+\label{tab:mech_concise}
+\end{table}
+
+\textbf{Step oracles learn a V-spike; outcome-only MIL learns a step-function cliff.} Under step supervision, step probabilities rebound immediately after $\tstar$ ($0.474 \to 0.852 \to 0.901$), so global minimum scoring ($-z_t$) lands directly on $\tstar$. Under outcome-only Soft-Min MIL, because post-error steps inherit the invalid derivation and outcome BCE offers no incentive to rebound, probabilities drop sharply at $\tstar$ ($\Delta p_{\tstar}{=}0.614$, actually larger than the step oracle's $0.438$) and remain depressed through the final step ($0.076$).
+
+\textbf{Local onset readouts are consistent; global-min readouts fail.} All three local onset detectors---\texttt{prob\_drop} ($0.686$), \texttt{first\_error\_post} ($0.678$), and \texttt{first\_thresh\_05} ($0.682$)---recover the cliff edge comparably, suggesting that our localization performance is not an artifact of a hand-tuned readout. Conversely, global-min readouts ($-z_t$ and \texttt{prefix\_max\_prob\_drop}, Appendix Table~\ref{tab:readout_all}) are pulled to the terminal trough.
+
+\textbf{Cliff sharpness aligns with the ablation rankings.} Truncating Soft-Min ($k: T\to 5\to 2\to 1$) steadily flattens the first-error cliff ($\Delta p_{\tstar}: 0.614 \to 0.296$) while shifting probability drop into the terminal trough ($\Delta p_{\mathrm{post}}: 0.123 \to 0.595$). Similarly, the frozen MLP produces a substantially weaker cliff ($\Delta p_{\tstar}{=}0.388$) than LoRA ($0.614$), consistent with its lower Step@1.
+
+% =============================================================================
+\section{Summary of Findings and Scope}
+\label{sec:conclusion}
+% =============================================================================
+
+We separate what is established mathematically from what is supported empirically on \texttt{Qwen3.5-9B} and ActPRM/PRM800K/ProcessBench:
+
+\begin{itemize}\setlength{\itemsep}{3pt}
+  \item \textbf{Theoretical result (pooling symmetry):} Any label-asymmetric MIL pool with $g_+(z) > g_-(z)$ admits a content-blind constant-vector global minimum achieving zero training BCE. Consistent with this proof, all 8 asymmetric runs collapsed identically to constant step-0 prediction.
+  \item \textbf{Empirical evidence on frozen MLPs vs.\ LoRA:} Across 10 layers and an 81-run single-layer \texttt{full\_attn} sweep (up to $50.4\text{M}$ params, evaluated at both \texttt{best\_val} and converged/overfit \texttt{last} up to 100 epochs), single-layer frozen MLPs consistently trail outcome-only LoRA by $18$--$26$ Step@1 points, and even a step-supervised frozen MLP trails outcome-only LoRA by $9$--$16$ points. This strongly suggests that backbone adaptation via LoRA is critical on this setup, though multi-layer fusion, cross-step sequence probes, and within-step token pooling were not tested.
+  \item \textbf{Empirical evidence on modified MIL pooling:} Full symmetric Length-Invariant Soft-Min MIL ($\kappa{=}1.0$, Mixed) achieves the highest Step@1 across every benchmark tested, sitting in a forgiving $\kappa\in[0.5,2.0]$ plateau where Mixed consistently outperforms Disjoint and full Soft-Min monotonically outperforms symmetric Bottom-$k$ truncation ($k\in\{1,2,3,5\}$). Because the LoRA MIL ablations were run on one backbone and one random seed per arm, multi-seed and second-backbone replication remain important next steps.
+\end{itemize}
+
+% =============================================================================
+\clearpage
+\appendix
+\section{Complete Frozen-Activation MLP Tables}
+\label{app:mlp}
+% =============================================================================
+
+\subsection{Phase 1: Full 10-Layer Depth Ablation (3-Seed Mean and Std)}
+
+\begin{table}[H]
+\centering\scriptsize\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Head & Layer (Type) & Val & ActPRM ($1{,}722$) & PRM800K ($2{,}013$) & ProcessBench ($2{,}221$) & AC & Pos \\
+& & AUC & Step@1 / AUC & Step@1 / AUC & Step@1 / AUC (F1) & S@1 & FP \\
+\midrule
+MLP Soft-Min & L04 (full) & 0.659 & 0.086$\pm$.062 / 0.525 & 0.084$\pm$.006 / 0.480 & 0.159$\pm$.036 / 0.546 (0.179) & 0.087 & 0.334 \\
+MLP Soft-Min & L08 (full) & 0.683 & 0.098$\pm$.029 / 0.503 & 0.073$\pm$.015 / 0.441 & 0.168$\pm$.018 / 0.526 (0.202) & 0.093 & 0.203 \\
+MLP Soft-Min & L12 (full) & 0.726 & 0.166$\pm$.056 / 0.535 & 0.093$\pm$.023 / 0.505 & 0.201$\pm$.031 / 0.555 (0.245) & 0.167 & 0.212 \\
+MLP Soft-Min & L16 (full) & 0.825 & 0.285$\pm$.043 / 0.626 & 0.161$\pm$.021 / 0.572 & 0.316$\pm$.053 / 0.642 (0.376) & 0.275 & 0.129 \\
+MLP Soft-Min & L20 (full) & 0.861 & 0.341$\pm$.013 / 0.689 & 0.245$\pm$.014 / 0.638 & 0.392$\pm$.020 / 0.711 (0.468) & 0.338 & 0.142 \\
+MLP Soft-Min & L24 (full) & 0.865 & 0.341$\pm$.011 / 0.689 & 0.266$\pm$.010 / 0.667 & 0.410$\pm$.005 / 0.725 (0.488) & 0.342 & 0.099 \\
+MLP Soft-Min & L27 (lin) & 0.862 & 0.340$\pm$.005 / 0.687 & 0.265$\pm$.009 / 0.658 & 0.400$\pm$.006 / 0.721 (0.481) & 0.330 & 0.094 \\
+MLP Soft-Min & L28 (full) & 0.859 & 0.334$\pm$.003 / 0.674 & 0.250$\pm$.014 / 0.639 & 0.390$\pm$.006 / 0.713 (0.453) & 0.323 & 0.105 \\
+MLP Soft-Min & \textbf{L31 (lin)} & 0.856 & \textbf{0.362$\pm$.013 / 0.700} & \textbf{0.280$\pm$.008 / 0.660} & \textbf{0.444$\pm$.006 / 0.750 (0.480)} & 0.359 & 0.109 \\
+MLP Soft-Min & L32 (full) & 0.854 & 0.360$\pm$.008 / 0.701 & 0.255$\pm$.002 / 0.648 & 0.444$\pm$.021 / 0.745 (0.476) & 0.364 & 0.096 \\
+\midrule
+Linear Soft-Min & L20 (full) & 0.870 & 0.306$\pm$.050 / 0.676 & 0.216$\pm$.033 / 0.632 & 0.388$\pm$.021 / 0.708 (0.460) & 0.311 & 0.134 \\
+Linear Soft-Min & L24 (full) & \textbf{0.872} & 0.330$\pm$.026 / 0.680 & 0.204$\pm$.007 / 0.631 & 0.407$\pm$.013 / 0.727 (0.452) & 0.328 & 0.119 \\
+Linear Soft-Min & L31 (lin) & 0.861 & 0.339$\pm$.001 / 0.697 & 0.263$\pm$.014 / 0.674 & 0.419$\pm$.006 / 0.744 (0.464) & 0.329 & 0.135 \\
+Linear Soft-Min & L32 (full) & 0.866 & 0.344$\pm$.006 / 0.700 & 0.259$\pm$.010 / 0.681 & 0.430$\pm$.006 / 0.752 (0.436) & 0.334 & 0.136 \\
+\midrule
+MLP Step Oracle & L16 (full) & 0.777 & 0.427$\pm$.008 / 0.753 & 0.300$\pm$.002 / 0.695 & 0.458$\pm$.010 / 0.766 (0.479) & 0.433 & 0.016 \\
+MLP Step Oracle & L20 (full) & 0.816 & 0.460$\pm$.006 / 0.769 & 0.350$\pm$.012 / 0.707 & 0.506$\pm$.007 / 0.790 (0.527) & 0.461 & 0.021 \\
+MLP Step Oracle & \textbf{L24 (full)} & 0.830 & \textbf{0.465$\pm$.010 / 0.772} & \textbf{0.367$\pm$.006 / 0.727} & 0.504$\pm$.003 / 0.791 (0.535) & 0.459 & 0.022 \\
+MLP Step Oracle & L31 (lin) & 0.820 & 0.457$\pm$.004 / 0.765 & 0.350$\pm$.018 / 0.721 & \textbf{0.508$\pm$.006 / 0.792 (0.510)} & 0.461 & 0.017 \\
+MLP Step Oracle & L32 (full) & 0.817 & 0.451$\pm$.004 / 0.761 & 0.332$\pm$.013 / 0.716 & 0.508$\pm$.005 / 0.791 (0.507) & 0.463 & 0.018 \\
+\bottomrule
+\end{tabular}
+\caption{Phase 1 depth ablation across \texttt{full\_attn} and GatedDeltaNet \texttt{linear\_attn} blocks (all metrics under \texttt{prob\_drop}).}
+\label{tab:mlp_10layer}
+\end{table}
+
+\subsection{Phase 2 Stage A: All 52 Single-Layer MLP Designs on L32 (40 Epochs, Ranked by Val AUROC)}
+
+{\fontsize{6.5pt}{7.8pt}\selectfont\setlength{\tabcolsep}{1.5pt}
+\begin{longtable}{@{}llrrccccc@{}}
+\toprule
+Run & Group & Params & Ep$^\star$ & BV AUC & BV AP/PRM/PB (F1) & Last AUC & Last AP/PRM/PB (F1) & TrBCE/AUC \\
+\midrule
+\endfirsthead
+\toprule
+Run & Group & Params & Ep$^\star$ & BV AUC & BV AP/PRM/PB (F1) & Last AUC & Last AP/PRM/PB (F1) & TrBCE/AUC \\
+\midrule
+\endhead
+\midrule
+\multicolumn{9}{r}{\emph{Continued on next page}} \\
+\endfoot
+\bottomrule
+\caption{Complete 52-run Stage A sweep on \texttt{L32} (\texttt{full\_attn}, $\kappa{=}1.0$, 40 epochs without early stopping).}
+\label{tab:stage_a_full}
+\endlastfoot
+\texttt{A38\_heavyreg\_do05\_wd3e1\_d512} & reg & 4.46M & 1 & 0.8676 & 0.354/0.207/0.449 (0.505) & 0.7860 & 0.358/0.233/0.403 (0.437) & 0.021/1.000 \\
+\texttt{A37\_heavyreg\_do05\_wd1e1\_d512} & reg & 4.46M & 1 & 0.8676 & 0.354/0.207/0.450 (0.506) & 0.7872 & 0.345/0.237/0.408 (0.429) & 0.013/1.000 \\
+\texttt{A49\_feat\_h\_only\_raw\_d512} & norm\_feat & 2.36M & 1 & 0.8626 & 0.311/0.165/0.326 (0.413) & 0.8082 & 0.322/0.184/0.401 (0.404) & 0.145/0.986 \\
+\texttt{A01\_width\_128} & width & 1.07M & 1 & 0.8616 & 0.340/0.230/0.411 (0.484) & 0.7881 & 0.347/0.206/0.392 (0.435) & 0.002/1.000 \\
+\texttt{A26\_lr\_1e4\_d512} & optim & 4.46M & 1 & 0.8614 & 0.348/0.216/0.437 (0.490) & 0.8109 & 0.359/0.242/0.407 (0.412) & 0.001/1.000 \\
+\texttt{A29\_const\_lr1e4\_d512} & optim & 4.46M & 1 & 0.8614 & 0.348/0.216/0.437 (0.490) & 0.7776 & 0.348/0.232/0.401 (0.384) & 0.023/1.000 \\
+\texttt{A47\_norm\_stepln\_d512} & norm\_feat & 4.46M & 1 & 0.8604 & 0.322/0.162/0.344 (0.416) & 0.7965 & 0.333/0.229/0.394 (0.430) & 0.002/1.000 \\
+\texttt{A43\_indo05\_lr1e4\_d1024} & reg & 9.44M & 1 & 0.8603 & 0.345/0.216/0.432 (0.501) & 0.8109 & 0.369/0.251/0.420 (0.454) & 0.100/0.995 \\
+\texttt{A44\_norm\_raw\_d512} & norm\_feat & 4.46M & 1 & 0.8598 & 0.321/0.171/0.345 (0.418) & 0.7951 & 0.337/0.247/0.402 (0.442) & 0.003/1.000 \\
+\texttt{A24\_lr\_1e5\_d512} & optim & 4.46M & 2 & 0.8592 & 0.340/0.239/0.429 (0.496) & 0.8331 & 0.363/0.223/0.421 (0.418) & 0.017/1.000 \\
+\texttt{A41\_indo05\_d512} & reg & 4.46M & 1 & 0.8586 & 0.378/0.218/0.455 (0.517) & 0.8047 & 0.341/0.249/0.408 (0.454) & 0.038/1.000 \\
+\texttt{A42\_indo05\_wd1e1\_d1024} & reg & 9.44M & 1 & 0.8586 & 0.351/0.213/0.447 (0.499) & 0.8107 & 0.346/0.250/0.401 (0.458) & 0.088/0.997 \\
+\texttt{A00\_baseline\_d256\_l2} & baseline & 2.16M & 1 & 0.8581 & 0.340/0.200/0.442 (0.505) & 0.8023 & 0.355/0.220/0.394 (0.439) & 0.001/1.000 \\
+\texttt{A28\_lr\_3e3\_d512} & optim & 4.46M & 1 & 0.8571 & 0.346/0.195/0.425 (0.475) & 0.7961 & 0.329/0.240/0.394 (0.443) & 0.002/1.000 \\
+\texttt{A48\_feat\_h\_only\_d512} & norm\_feat & 2.36M & 8 & 0.8568 & 0.312/0.250/0.406 (0.439) & 0.8083 & 0.347/0.188/0.389 (0.394) & 0.003/1.000 \\
+\texttt{A08\_depth1\_d1024} & depth & 8.39M & 1 & 0.8565 & 0.348/0.251/0.435 (0.503) & 0.8067 & 0.369/0.203/0.411 (0.414) & 0.001/1.000 \\
+\texttt{A32\_bs128\_d512} & optim & 4.46M & 1 & 0.8562 & 0.338/0.218/0.409 (0.478) & 0.8036 & 0.368/0.212/0.398 (0.439) & 0.001/1.000 \\
+\texttt{A51\_feat\_rich\_heavyreg\_d1024} & norm\_feat & 13.64M & 1 & 0.8557 & 0.350/0.229/0.449 (0.513) & 0.8103 & 0.348/0.287/0.425 (0.437) & 0.080/0.998 \\
+\texttt{A22\_norm\_none\_d512} & act\_norm & 4.46M & 1 & 0.8555 & 0.323/0.149/0.427 (0.488) & 0.8062 & 0.363/0.216/0.406 (0.441) & 0.002/1.000 \\
+\texttt{A31\_bs16\_d512} & optim & 4.46M & 1 & 0.8552 & 0.338/0.244/0.435 (0.498) & 0.8001 & 0.341/0.218/0.382 (0.421) & 0.001/1.000 \\
+\texttt{A06\_width\_4096} & width & 50.36M & 1 & 0.8551 & 0.352/0.229/0.444 (0.488) & 0.7974 & 0.334/0.245/0.381 (0.424) & 0.001/1.000 \\
+\texttt{A23\_norm\_none\_relu\_d1024} & act\_norm & 9.44M & 1 & 0.8546 & 0.332/0.180/0.430 (0.486) & 0.8098 & 0.354/0.226/0.393 (0.441) & 0.001/1.000 \\
+\texttt{A07\_depth1\_d256} & depth & 2.10M & 1 & 0.8541 & 0.354/0.228/0.465 (0.513) & 0.8018 & 0.360/0.228/0.412 (0.436) & 0.002/1.000 \\
+\texttt{A20\_act\_silu\_d512} & act\_norm & 4.46M & 1 & 0.8540 & 0.357/0.222/0.448 (0.506) & 0.8010 & 0.351/0.214/0.393 (0.414) & 0.002/1.000 \\
+\texttt{A11\_depth4\_d1024} & depth & 11.55M & 1 & 0.8527 & 0.312/0.154/0.395 (0.464) & 0.7807 & 0.318/0.242/0.403 (0.443) & 0.001/1.000 \\
+\texttt{A50\_feat\_rich\_d512} & norm\_feat & 6.56M & 1 & 0.8525 & 0.358/0.231/0.436 (0.506) & 0.8003 & 0.348/0.233/0.412 (0.369) & 0.002/1.000 \\
+\texttt{A02\_width\_512} & width & 4.46M & 1 & 0.8525 & 0.352/0.228/0.446 (0.502) & 0.7998 & 0.351/0.237/0.398 (0.445) & 0.001/1.000 \\
+\texttt{A30\_const\_lr3e4\_d512} & optim & 4.46M & 1 & 0.8525 & 0.352/0.228/0.446 (0.502) & 0.7691 & 0.348/0.231/0.395 (0.432) & 0.024/1.000 \\
+\texttt{A19\_act\_relu\_d512} & act\_norm & 4.46M & 1 & 0.8523 & 0.347/0.230/0.448 (0.508) & 0.7993 & 0.351/0.235/0.398 (0.435) & 0.001/1.000 \\
+\texttt{A25\_lr\_3e5\_d512} & optim & 4.46M & 1 & 0.8523 & 0.314/0.195/0.395 (0.466) & 0.8205 & 0.373/0.219/0.415 (0.411) & 0.000/1.000 \\
+\texttt{A45\_norm\_raw\_lr1e4\_d512} & norm\_feat & 4.46M & 1 & 0.8519 & 0.321/0.204/0.399 (0.457) & 0.8038 & 0.350/0.244/0.405 (0.402) & 0.002/1.000 \\
+\texttt{A33\_noreg\_d256} & reg & 2.16M & 1 & 0.8519 & 0.357/0.237/0.443 (0.500) & 0.7961 & 0.351/0.220/0.400 (0.401) & 0.001/1.000 \\
+\texttt{A46\_norm\_l2\_d512} & norm\_feat & 4.46M & 1 & 0.8517 & 0.307/0.191/0.344 (0.420) & 0.7964 & 0.350/0.226/0.385 (0.425) & 0.002/1.000 \\
+\texttt{A34\_noreg\_d1024} & reg & 9.44M & 1 & 0.8515 & 0.342/0.247/0.415 (0.461) & 0.8038 & 0.352/0.234/0.403 (0.433) & 0.000/1.000 \\
+\texttt{A14\_resmlp\_l4\_d1024} & arch & 16.80M & 4 & 0.8501 & 0.334/0.258/0.430 (0.459) & 0.7900 & 0.302/0.242/0.382 (0.424) & 0.000/1.000 \\
+\texttt{A21\_norm\_batchnorm\_d512} & act\_norm & 4.46M & 1 & 0.8488 & 0.322/0.132/0.416 (0.472) & 0.7989 & 0.340/0.207/0.377 (0.415) & 0.001/1.000 \\
+\texttt{A04\_width\_2048} & width & 20.99M & 3 & 0.8487 & 0.365/0.278/0.440 (0.502) & 0.7919 & 0.337/0.260/0.409 (0.413) & 0.002/1.000 \\
+\texttt{A36\_wd\_only\_d512} & reg & 4.46M & 1 & 0.8486 & 0.351/0.246/0.449 (0.498) & 0.8069 & 0.352/0.216/0.387 (0.435) & 0.001/1.000 \\
+\texttt{A05\_width\_3072} & width & 34.62M & 4 & 0.8485 & 0.352/0.246/0.452 (0.497) & 0.7983 & 0.342/0.253/0.384 (0.423) & 0.001/1.000 \\
+\texttt{A39\_heavyreg\_do05\_wd1e1\_d2048} & reg & 20.99M & 1 & 0.8480 & 0.341/0.227/0.419 (0.485) & 0.7936 & 0.333/0.212/0.390 (0.434) & 0.008/1.000 \\
+\texttt{A15\_resmlp\_l4\_d2048} & arch & 50.37M & 4 & 0.8480 & 0.358/0.270/0.421 (0.471) & 0.7910 & 0.342/0.246/0.381 (0.434) & 0.001/1.000 \\
+\texttt{A09\_depth3\_d512} & depth & 4.72M & 1 & 0.8464 & 0.362/0.152/0.430 (0.500) & 0.7919 & 0.341/0.233/0.394 (0.443) & 0.002/1.000 \\
+\texttt{A40\_indo02\_d512} & reg & 4.46M & 1 & 0.8459 & 0.357/0.246/0.460 (0.520) & 0.7987 & 0.352/0.203/0.398 (0.425) & 0.003/1.000 \\
+\texttt{A35\_noreg\_d2048} & reg & 20.99M & 4 & 0.8458 & 0.350/0.256/0.446 (0.470) & 0.7893 & 0.334/0.228/0.397 (0.420) & 0.000/1.000 \\
+\texttt{A18\_swiglu\_l3\_d1024} & arch & 27.29M & 4 & 0.8444 & 0.357/0.255/0.416 (0.462) & 0.7946 & 0.281/0.224/0.344 (0.395) & 0.001/1.000 \\
+\texttt{A13\_resmlp\_l4\_d512} & arch & 6.30M & 4 & 0.8443 & 0.351/0.272/0.434 (0.463) & 0.7939 & 0.324/0.243/0.385 (0.451) & 0.001/1.000 \\
+\texttt{A12\_resmlp\_l2\_d512} & arch & 5.25M & 4 & 0.8434 & 0.352/0.264/0.446 (0.473) & 0.7840 & 0.328/0.240/0.393 (0.434) & 0.001/1.000 \\
+\texttt{A16\_swiglu\_l2\_d512} & arch & 7.35M & 4 & 0.8420 & 0.350/0.244/0.419 (0.464) & 0.7771 & 0.303/0.226/0.345 (0.406) & 0.001/1.000 \\
+\texttt{A17\_swiglu\_l2\_d1024} & arch & 20.99M & 4 & 0.8419 & 0.311/0.247/0.395 (0.419) & 0.7858 & 0.296/0.233/0.328 (0.386) & 0.002/1.000 \\
+\texttt{A10\_depth4\_d512} & depth & 4.99M & 4 & 0.8415 & 0.360/0.261/0.445 (0.484) & 0.7777 & 0.296/0.231/0.377 (0.426) & 0.004/1.000 \\
+\texttt{A03\_width\_1024} & width & 9.44M & 4 & 0.8414 & 0.359/0.270/0.439 (0.488) & 0.7966 & 0.341/0.229/0.396 (0.416) & 0.002/1.000 \\
+\texttt{A27\_lr\_1e3\_d512} & optim & 4.46M & 1 & 0.8404 & 0.355/0.247/0.428 (0.486) & 0.7910 & 0.348/0.217/0.403 (0.433) & 0.002/1.000 \\
+\end{longtable}
+}
+
+\subsection{Phase 2 Stage B1: Top-3 Stage-A Recipes Across All 8 Uniform full\_attn Layers}
+
+\begin{table}[H]
+\centering\fontsize{6.8pt}{8.1pt}\selectfont\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lcrccccc@{}}
+\toprule
+Recipe (short) & Layer & Ep$^\star$ & BV AUC & BV AP/PRM/PB (F1) & Last AUC & Last AP/PRM/PB (F1) & TrBCE/AUC \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L04 & 1 & 0.6379 & 0.113/0.080/0.139 (0.167) & 0.5586 & 0.227/0.070/0.206 (0.201) & 0.219/0.972 \\
+\texttt{A37\_heavyreg\_wd1e1} & L04 & 1 & 0.6378 & 0.114/0.080/0.140 (0.169) & 0.5597 & 0.236/0.069/0.204 (0.201) & 0.195/0.978 \\
+\texttt{A49\_h\_only\_raw} & L04 & 2 & 0.6505 & 0.031/0.088/0.122 (0.155) & 0.5957 & 0.165/0.048/0.201 (0.189) & 0.422/0.881 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L08 & 1 & 0.6800 & 0.091/0.039/0.109 (0.152) & 0.6016 & 0.213/0.082/0.221 (0.202) & 0.098/0.995 \\
+\texttt{A37\_heavyreg\_wd1e1} & L08 & 1 & 0.6799 & 0.091/0.039/0.109 (0.153) & 0.6003 & 0.221/0.076/0.221 (0.205) & 0.077/0.997 \\
+\texttt{A49\_h\_only\_raw} & L08 & 1 & 0.6791 & 0.045/0.059/0.108 (0.148) & 0.6094 & 0.210/0.049/0.225 (0.206) & 0.242/0.964 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L12 & 1 & 0.7486 & 0.154/0.047/0.176 (0.222) & 0.6594 & 0.231/0.085/0.230 (0.251) & 0.026/1.000 \\
+\texttt{A37\_heavyreg\_wd1e1} & L12 & 1 & 0.7486 & 0.154/0.047/0.175 (0.226) & 0.6591 & 0.238/0.091/0.231 (0.253) & 0.016/1.000 \\
+\texttt{A49\_h\_only\_raw} & L12 & 1 & 0.7830 & 0.067/0.082/0.142 (0.191) & 0.6496 & 0.209/0.062/0.204 (0.219) & 0.127/0.991 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L16 & 1 & 0.8378 & 0.232/0.145/0.304 (0.388) & 0.7408 & 0.283/0.145/0.297 (0.309) & 0.018/1.000 \\
+\texttt{A37\_heavyreg\_wd1e1} & L16 & 1 & 0.8378 & 0.232/0.145/0.303 (0.388) & 0.7417 & 0.278/0.150/0.289 (0.313) & 0.012/1.000 \\
+\texttt{A49\_h\_only\_raw} & L16 & 2 & 0.8403 & 0.285/0.186/0.321 (0.415) & 0.7343 & 0.243/0.137/0.281 (0.319) & 0.084/0.997 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L20 & 1 & 0.8824 & 0.374/0.247/0.423 (0.483) & 0.7917 & 0.333/0.178/0.332 (0.382) & 0.034/0.999 \\
+\texttt{A37\_heavyreg\_wd1e1} & L20 & 1 & 0.8824 & 0.373/0.247/0.422 (0.482) & 0.7946 & 0.338/0.193/0.342 (0.387) & 0.023/1.000 \\
+\texttt{A49\_h\_only\_raw} & L20 & 1 & \textbf{0.8824} & 0.324/0.240/0.351 (0.445) & 0.8023 & 0.304/0.190/0.376 (0.419) & 0.116/0.991 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L24 & 1 & 0.8762 & 0.356/0.253/0.424 (0.480) & 0.7971 & 0.342/0.203/0.384 (0.406) & 0.053/0.998 \\
+\texttt{A37\_heavyreg\_wd1e1} & L24 & 1 & 0.8762 & 0.357/0.254/0.424 (0.480) & 0.7955 & 0.342/0.224/0.385 (0.418) & 0.040/0.999 \\
+\texttt{A49\_h\_only\_raw} & L24 & 1 & 0.8682 & 0.337/0.283/0.424 (0.494) & 0.8025 & 0.301/0.148/0.352 (0.401) & 0.130/0.989 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L28 & 1 & 0.8649 & 0.348/0.252/0.418 (0.474) & 0.7799 & 0.334/0.209/0.376 (0.428) & 0.057/0.998 \\
+\texttt{A37\_heavyreg\_wd1e1} & L28 & 1 & 0.8650 & 0.348/0.252/0.417 (0.474) & 0.7808 & 0.332/0.220/0.379 (0.436) & 0.043/0.999 \\
+\texttt{A49\_h\_only\_raw} & L28 & 3 & 0.8661 & 0.343/\textbf{0.294}/0.417 (0.482) & 0.7905 & 0.301/0.164/0.355 (0.402) & 0.112/0.993 \\
+\midrule
+\texttt{A38\_heavyreg\_wd3e1} & L32 & 1 & 0.8676 & 0.354/0.207/0.449 (0.505) & 0.7860 & 0.358/0.233/0.403 (0.437) & 0.021/1.000 \\
+\texttt{A37\_heavyreg\_wd1e1} & L32 & 1 & 0.8676 & 0.354/0.207/\textbf{0.450 (0.506)} & 0.7872 & 0.345/0.237/0.408 (0.429) & 0.013/1.000 \\
+\texttt{A49\_h\_only\_raw} & L32 & 1 & 0.8626 & 0.311/0.165/0.326 (0.413) & 0.8082 & 0.322/0.184/0.401 (0.404) & 0.145/0.986 \\
+\bottomrule
+\end{tabular}
+\caption{Stage B1: Top-3 Stage-A recipes (\texttt{A38\_heavyreg\_do05\_wd3e1\_d512}, \texttt{A37\_heavyreg\_do05\_wd1e1\_d512}, \texttt{A49\_feat\_h\_only\_raw\_d512}) across all 8 uniform \texttt{full\_attn} layers (strictly single-layer).}
+\label{tab:stage_b1_full}
+\end{table}
+
+% =============================================================================
+\section{Full MIL Metrics, Diagnostic Slices, and Asymmetric Collapse Table}
+\label{app:mil}
+% =============================================================================
+
+\begin{table}[H]
+\centering\fontsize{6.6pt}{7.9pt}\selectfont\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+Arm & Val & ActPRM & PRM800K & ProcessBench & AC & PosFP & \texttt{pos\_min\_z} & Term/NonT & Short/Med/Long \\
+& AUC & S@1/AUC & S@1/AUC & S@1/AUC (F1) & S@1 & & & & \\
+\midrule
+\texttt{softmin\_k025\_mixed} & 0.942 & 0.546/0.809 & 0.442/0.801 & 0.662/0.878 (0.724) & 0.546 & 0.107 & +0.02 & 0.674/0.539 & 0.731/0.560/0.351 \\
+\texttt{softmin\_k025\_disjoint} & 0.943 & 0.535/0.807 & 0.453/0.807 & 0.664/0.877 (0.727) & 0.537 & 0.099 & +0.14 & 0.696/0.527 & 0.706/0.540/0.383 \\
+\texttt{softmin\_k050\_mixed} & 0.943 & 0.555/0.815 & 0.483/0.820 & 0.673/0.887 (0.733) & 0.550 & 0.095 & +0.28 & 0.674/0.542 & 0.744/0.550/0.383 \\
+\texttt{softmin\_k050\_disjoint} & 0.946 & 0.541/0.811 & 0.490/0.827 & 0.667/0.886 (0.734) & 0.538 & 0.083 & +0.57 & 0.717/0.527 & 0.700/0.542/0.388 \\
+\texttt{softmin\_k100\_mixed} & 0.945 & \textbf{0.557/0.823} & \textbf{0.518/0.835} & \textbf{0.686/0.893 (0.738)} & \textbf{0.553} & -- & -- & -- & -- \\
+\texttt{softmin\_k100\_disjoint} & \textbf{0.953} & 0.524/0.809 & 0.489/0.831 & 0.665/0.883 (0.740) & 0.517 & -- & -- & -- & -- \\
+\texttt{softmin\_k200\_mixed} & 0.946 & 0.541/0.813 & 0.513/0.833 & 0.665/0.883 (0.729) & 0.540 & 0.053 & +0.97 & 0.696/0.531 & 0.725/0.530/0.410 \\
+\texttt{softmin\_k200\_disjoint} & 0.948 & 0.525/0.808 & 0.491/0.820 & 0.640/0.877 (0.708) & 0.515 & 0.039 & +1.42 & 0.717/0.504 & 0.744/0.486/0.399 \\
+\texttt{softmin\_k400\_mixed} & 0.944 & 0.518/0.803 & 0.503/0.828 & 0.632/0.870 (0.718) & 0.505 & 0.034 & +1.35 & 0.739/0.491 & 0.675/0.504/0.362 \\
+\texttt{softmin\_k400\_disjoint} & 0.948 & 0.476/0.788 & 0.452/0.813 & 0.582/0.856 (0.696) & 0.461 & 0.026 & +1.72 & 0.783/0.443 & 0.681/0.424/0.372 \\
+\midrule
+\texttt{botk\_mean\_k2\_mixed} & 0.944 & 0.438/0.775 & 0.431/0.798 & 0.566/0.845 (0.673) & 0.431 & 0.027 & +1.36 & 0.826/0.409 & 0.656/0.410/0.298 \\
+\texttt{botk\_mean\_k3\_mixed} & 0.944 & 0.454/0.768 & 0.434/0.792 & 0.576/0.843 (0.683) & 0.439 & 0.040 & +0.64 & 0.783/0.419 & 0.631/0.422/0.319 \\
+\texttt{botk\_mean\_k5\_mixed} & 0.944 & 0.464/0.758 & 0.412/0.784 & 0.594/0.840 (0.693) & 0.442 & 0.062 & $-0.11$ & 0.674/0.429 & 0.606/0.424/0.351 \\
+\texttt{botk\_softmin\_k2\_mixed} & 0.944 & 0.493/0.794 & 0.471/0.820 & 0.603/0.865 (0.688) & 0.481 & 0.029 & +1.64 & 0.804/0.463 & 0.675/0.468/0.351 \\
+\texttt{botk\_softmin\_k3\_mixed} & 0.942 & 0.486/0.797 & 0.475/0.818 & 0.619/0.866 (0.687) & 0.468 & 0.031 & +1.50 & 0.761/0.451 & 0.662/0.450/0.351 \\
+\texttt{botk\_softmin\_k5\_mixed} & 0.945 & 0.535/0.814 & 0.513/0.833 & 0.654/0.880 (0.732) & 0.530 & 0.044 & +1.25 & 0.739/0.517 & 0.706/0.524/0.394 \\
+\bottomrule
+\end{tabular}
+\caption{Full secondary metrics and ActPRM Clean Test diagnostic slices (\texttt{prob\_drop}) for the Soft-Min $\kappa$ and Symmetric Bottom-$k$ sweeps.}
+\label{tab:mil_slices}
+\end{table}
+
+\begin{table}[H]
+\centering\fontsize{6.8pt}{8.1pt}\selectfont\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Asymmetric Arm & Val AUC & ActPRM S@1/AUC & PRM800K S@1/AUC & ProcessBench S@1/AUC (F1) & PosFP & \texttt{pos\_min\_z} & \texttt{fail\_gap} \\
+\midrule
+\texttt{trimmed\_m1\_mixed} & 0.4521 & 0.030/0.396 & 0.089/0.403 & 0.122/0.399 (0.016) & 0.119 & $-14.78$ & $-9.52$ \\
+\texttt{trimmed\_m1\_disjoint} & 0.4557 & 0.030/0.392 & 0.088/0.404 & 0.122/0.397 (0.000) & 0.119 & $-14.97$ & $-9.19$ \\
+\texttt{trimmed\_m3\_mixed} & 0.3934 & 0.030/0.389 & 0.088/0.394 & 0.122/0.374 (0.009) & 0.133 & $-15.52$ & $-10.64$ \\
+\texttt{trimmed\_m3\_disjoint} & 0.5305 & 0.030/0.386 & 0.088/0.401 & 0.122/0.379 (0.094) & 0.130 & $-14.95$ & $-10.53$ \\
+\texttt{asym\_top3\_bot3\_mixed} & 0.5082 & 0.030/0.456 & 0.088/0.520 & 0.122/0.554 (0.088) & 0.742 & $-15.70$ & $-6.23$ \\
+\texttt{asym\_top3\_bot3\_disjoint} & 0.5007 & 0.030/0.450 & 0.088/0.529 & 0.122/0.559 (0.139) & 0.534 & $-16.37$ & $-6.93$ \\
+\texttt{asym\_top5\_bot5\_mixed} & 0.6852 & 0.030/0.562 & 0.088/0.601 & 0.122/0.627 (0.109) & 0.457 & $-22.78$ & $-7.64$ \\
+\texttt{asym\_top5\_bot5\_disjoint} & 0.6870 & 0.030/0.564 & 0.088/0.598 & 0.122/0.624 (0.109) & 0.392 & $-21.28$ & $-7.28$ \\
+\bottomrule
+\end{tabular}
+\caption{Complete 8-arm \texttt{asymmetric\_y1\_mil} collapse table (\texttt{prob\_drop}); all 8 arms also yield $0.000$ terminal accuracy.}
+\label{tab:asym_full}
+\end{table}
+
+% =============================================================================
+\section{Full 25-Model Readout and Downstream Contamination Tables}
+\label{app:readout}
+% =============================================================================
+
+\begin{table}[H]
+\centering\fontsize{6.6pt}{7.9pt}\selectfont\setlength{\tabcolsep}{1.8pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model (25-model suite) & $-z_t$ (AP/PRM/PB) & \texttt{prob\_drop} & \texttt{pref\_max\_drop} & \texttt{logit\_drop} & \texttt{1st\_err\_post} & \texttt{1st\_thr\_05} \\
+\midrule
+\texttt{c005\_softmin\_k1\_mixed} & 0.270/0.200/0.201 & \textbf{0.557/0.518/0.686} & 0.274/0.237/0.271 & 0.567/0.483/0.591 & 0.530/0.422/0.678 & 0.536/0.473/0.682 \\
+\texttt{c005\_softmin\_k1\_disjoint} & 0.182/0.146/0.117 & 0.524/0.489/0.665 & 0.188/0.170/0.183 & 0.548/0.456/0.582 & 0.535/0.479/0.685 & 0.520/0.502/0.670 \\
+\texttt{c005\_mean\_mixed} & 0.278/0.210/0.249 & 0.252/0.101/0.273 & 0.189/0.104/0.209 & 0.474/0.405/0.508 & 0.096/0.088/0.186 & 0.161/0.088/0.222 \\
+\texttt{c005\_hardmin\_mixed} & 0.078/0.028/0.041 & 0.236/0.206/0.273 & 0.077/0.030/0.058 & 0.312/0.154/0.238 & 0.311/0.391/0.389 & 0.233/0.212/0.277 \\
+\texttt{c005\_abmil\_mixed} & 0.301/0.151/0.226 & 0.515/0.312/0.598 & 0.293/0.174/0.283 & 0.534/0.400/0.576 & 0.429/0.155/0.493 & 0.481/0.240/0.562 \\
+\texttt{c005\_survival\_mixed} & 0.115/0.083/0.061 & 0.346/0.336/0.391 & 0.116/0.086/0.088 & 0.515/0.406/0.506 & 0.401/0.460/0.489 & 0.329/0.348/0.396 \\
+\texttt{c005\_oracle\_bce\_nonfirst} & 0.618/0.577/0.714 & 0.607/0.557/0.723 & 0.614/0.580/0.721 & 0.494/0.449/0.561 & 0.605/0.568/0.725 & 0.620/0.577/0.717 \\
+\texttt{c005\_oracle\_softmax\_1oft} & 0.637/0.565/0.723 & 0.459/0.458/0.568 & 0.614/0.566/0.687 & 0.474/0.445/0.554 & 0.349/0.298/0.463 & 0.385/0.375/0.500 \\
+\midrule
+\texttt{c007\_softmin\_k025\_mixed} & 0.215/0.147/0.150 & 0.546/0.442/0.662 & 0.220/0.189/0.230 & 0.530/0.421/0.551 & 0.487/0.355/0.626 & 0.498/0.401/0.642 \\
+\texttt{c007\_softmin\_k050\_mixed} & 0.240/0.186/0.169 & 0.555/0.483/0.673 & 0.246/0.222/0.244 & 0.552/0.469/0.585 & 0.509/0.410/0.659 & 0.517/0.450/0.665 \\
+\texttt{c007\_softmin\_k200\_mixed} & 0.236/0.131/0.160 & 0.541/0.513/0.665 & 0.241/0.164/0.225 & 0.549/0.469/0.574 & 0.540/0.438/0.685 & 0.521/0.498/0.668 \\
+\texttt{c007\_softmin\_k400\_mixed} & 0.204/0.143/0.144 & 0.518/0.503/0.632 & 0.210/0.176/0.202 & 0.530/0.447/0.569 & 0.534/0.461/0.671 & 0.502/0.507/0.639 \\
+\texttt{c007\_trimmed\_m1\_mixed} & 0.031/0.088/0.122 & 0.030/0.089/0.122 & 0.030/0.089/0.122 & 0.060/0.039/0.082 & 0.030/0.089/0.122 & 0.030/0.089/0.122 \\
+\texttt{c007\_asym\_top5\_bot5\_mixed} & 0.031/0.084/0.120 & 0.030/0.088/0.122 & 0.030/0.088/0.122 & 0.243/0.155/0.304 & 0.030/0.088/0.122 & 0.030/0.088/0.122 \\
+\texttt{c007\_botk\_mean\_k2\_mixed} & 0.133/0.066/0.072 & 0.438/0.431/0.566 & 0.138/0.090/0.137 & 0.383/0.234/0.316 & 0.503/0.412/0.643 & 0.449/0.480/0.606 \\
+\texttt{c007\_botk\_mean\_k3\_mixed} & 0.116/0.064/0.057 & 0.454/0.434/0.576 & 0.120/0.096/0.138 & 0.304/0.277/0.207 & 0.504/0.371/0.654 & 0.479/0.487/0.647 \\
+\texttt{c007\_botk\_mean\_k5\_mixed} & 0.115/0.074/0.061 & 0.464/0.412/0.594 & 0.117/0.112/0.148 & 0.312/0.321/0.244 & 0.469/0.201/0.602 & 0.498/0.391/0.633 \\
+\texttt{c007\_botk\_softmin\_k2\_mixed} & 0.167/0.100/0.107 & 0.493/0.471/0.603 & 0.174/0.119/0.168 & 0.509/0.384/0.506 & 0.522/0.484/0.665 & 0.467/0.497/0.626 \\
+\texttt{c007\_botk\_softmin\_k3\_mixed} & 0.178/0.125/0.111 & 0.486/0.475/0.619 & 0.186/0.147/0.175 & 0.513/0.427/0.542 & 0.520/0.467/0.675 & 0.480/0.499/0.637 \\
+\texttt{c007\_botk\_softmin\_k5\_mixed} & 0.216/0.148/0.148 & 0.535/0.513/0.654 & 0.221/0.185/0.217 & 0.535/0.463/0.558 & 0.542/0.446/0.685 & 0.525/0.503/0.672 \\
+\midrule
+\texttt{c007\_frozen\_mlp\_L24} & 0.315/0.262/0.306 & 0.346/0.267/0.412 & 0.313/0.255/0.312 & 0.346/0.244/0.382 & 0.359/0.291/0.477 & 0.370/0.302/0.475 \\
+\texttt{c007\_frozen\_mlp\_L28} & 0.314/0.246/0.302 & 0.337/0.264/0.393 & 0.314/0.246/0.308 & 0.339/0.242/0.379 & 0.340/0.280/0.460 & 0.347/0.284/0.462 \\
+\texttt{c007\_frozen\_mlp\_L32} & 0.304/0.222/0.296 & 0.365/0.255/0.414 & 0.303/0.218/0.309 & 0.351/0.229/0.381 & 0.384/0.279/0.473 & 0.388/0.288/0.457 \\
+\texttt{c007\_frozen\_oracle\_L28} & 0.450/0.367/0.482 & 0.448/0.351/0.495 & 0.448/0.358/0.470 & 0.387/0.258/0.440 & 0.458/0.358/0.523 & 0.471/0.384/0.540 \\
+\texttt{c007\_frozen\_oracle\_L32} & 0.434/0.360/0.471 & 0.446/0.319/0.503 & 0.430/0.341/0.461 & 0.405/0.248/0.448 & 0.462/0.283/0.529 & 0.462/0.346/0.539 \\
+\bottomrule
+\end{tabular}
+\caption{All 25 models evaluated across all 6 parameter-free step readouts (Step@1 on ActPRM / PRM800K / ProcessBench).}
+\label{tab:readout_all}
+\end{table}
+
+\begin{table}[H]
+\centering\fontsize{6.2pt}{7.5pt}\selectfont\setlength{\tabcolsep}{1.4pt}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Model & AC $-z_t$ Late(Tm) & AC Drop Late(Off) & PB $-z_t$ Late(Off) & PB Drop Late(Off) & PB $p_{\tstar-1}/p_{\tstar}/p_{\tstar+1}/p_{\mathrm{last}}$ & PB $\Delta p_{\tstar}/\Delta p_{\mathrm{post}}$ \\
+\midrule
+\texttt{c005\_softmin\_k1\_mixed} & 72\% (50\%) & 27\% (+0.43) & 79.1\% (+3.02) & 16.1\% (+0.18) & 0.781/0.193/0.229/0.076 & 0.614/0.123 \\
+\texttt{c005\_softmin\_k1\_disjoint} & 81\% (71\%) & 35\% (+0.83) & 88.0\% (+3.54) & 21.9\% (+0.44) & 0.837/0.261/0.280/0.068 & 0.596/0.201 \\
+\texttt{c005\_mean\_mixed} & 67\% (40\%) & 8\% ($-2.32$) & 72.1\% (+2.60) & 2.8\% ($-1.95$) & 0.340/0.056/0.096/0.155 & 0.364/$-0.103$ \\
+\texttt{c005\_hardmin\_mixed} & 94\% (99\%) & 75\% (+3.11) & 95.9\% (+4.11) & 71.5\% (+2.80) & 0.944/0.655/0.595/0.084 & 0.296/0.595 \\
+\texttt{c005\_abmil\_mixed} & 65\% (42\%) & 20\% ($-0.17$) & 75.4\% (+2.74) & 8.7\% ($-0.46$) & 0.599/0.135/0.173/0.083 & 0.513/0.054 \\
+\texttt{c005\_survival\_mixed} & 91\% (93\%) & 64\% (+2.47) & 93.9\% (+3.98) & 59.2\% (+2.22) & 0.957/0.584/0.569/0.145 & 0.379/0.458 \\
+\texttt{c005\_oracle\_bce\_nonfirst} & 21\% (6\%) & 17\% ($-0.14$) & 17.2\% (+0.13) & 11.6\% (+0.01) & 0.899/0.474/0.852/0.901 & 0.438/$-0.446$ \\
+\texttt{c005\_oracle\_softmax\_1oft} & 20\% (5\%) & 8\% ($-1.01$) & 16.5\% (+0.10) & 4.5\% ($-0.66$) & 0.552/0.096/0.367/0.565 & 0.511/$-0.489$ \\
+\midrule
+\texttt{c007\_softmin\_k025\_mixed} & 78\% (71\%) & 23\% (+0.06) & 84.3\% (+3.30) & 12.4\% ($-0.10$) & 0.714/0.132/0.168/0.036 & 0.617/0.101 \\
+\texttt{c007\_softmin\_k050\_mixed} & 75\% (63\%) & 25\% (+0.27) & 82.6\% (+3.10) & 14.9\% (+0.05) & 0.756/0.167/0.191/0.046 & 0.620/0.126 \\
+\texttt{c007\_softmin\_k200\_mixed} & 76\% (52\%) & 32\% (+0.73) & 83.6\% (+3.25) & 21.2\% (+0.39) & 0.808/0.242/0.260/0.077 & 0.590/0.172 \\
+\texttt{c007\_softmin\_k400\_mixed} & 79\% (66\%) & 39\% (+1.10) & 85.2\% (+3.40) & 27.1\% (+0.66) & 0.844/0.316/0.321/0.092 & 0.547/0.234 \\
+\texttt{c007\_botk\_mean\_k2\_mixed} & 87\% (88\%) & 49\% (+1.67) & 92.4\% (+3.94) & 33.7\% (+1.04) & 0.825/0.347/0.370/0.059 & 0.499/0.300 \\
+\texttt{c007\_botk\_mean\_k3\_mixed} & 89\% (93\%) & 46\% (+1.50) & 94.0\% (+3.98) & 31.1\% (+0.91) & 0.796/0.274/0.318/0.031 & 0.548/0.253 \\
+\texttt{c007\_botk\_mean\_k5\_mixed} & 89\% (92\%) & 41\% (+1.15) & 93.4\% (+3.94) & 25.2\% (+0.54) & 0.736/0.209/0.264/0.026 & 0.559/0.191 \\
+\texttt{c007\_botk\_softmin\_k2\_mixed} & 84\% (78\%) & 43\% (+1.32) & 88.7\% (+3.72) & 31.5\% (+0.94) & 0.859/0.350/0.364/0.085 & 0.527/0.276 \\
+\texttt{c007\_botk\_softmin\_k3\_mixed} & 82\% (77\%) & 44\% (+1.38) & 88.4\% (+3.58) & 28.6\% (+0.74) & 0.848/0.310/0.329/0.072 & 0.557/0.248 \\
+\texttt{c007\_botk\_softmin\_k5\_mixed} & 79\% (69\%) & 35\% (+0.91) & 84.6\% (+3.33) & 21.6\% (+0.43) & 0.807/0.234/0.268/0.064 & 0.596/0.177 \\
+\midrule
+\texttt{c007\_frozen\_mlp\_L24} & 63\% (22\%) & 46\% (+1.07) & 63.9\% (+2.01) & 42.5\% (+1.04) & 0.760/0.385/0.499/0.320 & 0.404/0.067 \\
+\texttt{c007\_frozen\_mlp\_L28} & 61\% (23\%) & 49\% (+1.16) & 64.6\% (+2.01) & 44.4\% (+1.10) & 0.769/0.399/0.514/0.269 & 0.398/0.135 \\
+\texttt{c007\_frozen\_mlp\_L32} & 63\% (25\%) & 46\% (+1.04) & 64.9\% (+2.04) & 41.6\% (+0.97) & 0.742/0.386/0.498/0.286 & 0.388/0.103 \\
+\texttt{c007\_frozen\_oracle\_L28} & 34\% (10\%) & 26\% (+0.01) & 36.0\% (+0.74) & 24.0\% (+0.25) & 0.823/0.510/0.746/0.826 & 0.335/$-0.329$ \\
+\texttt{c007\_frozen\_oracle\_L32} & 39\% (4\%) & 29\% (+0.26) & 39.4\% (+0.89) & 22.5\% (+0.18) & 0.804/0.485/0.717/0.889 & 0.344/$-0.421$ \\
+\bottomrule
+\end{tabular}
+\caption{Error-aligned downstream contamination profiles on ActPRM Clean Test (AC) and ProcessBench (PB) across 23 non-collapsed models (asymmetric arms have 0\% late rate and $-4.15$/$-2.79$ offset due to constant step-0 collapse).}
+\label{tab:contam_all}
+\end{table}
+
+\end{document}

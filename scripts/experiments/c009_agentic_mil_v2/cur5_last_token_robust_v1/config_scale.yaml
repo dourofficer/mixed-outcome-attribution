@@ -1,0 +1,45 @@
+setup:
+  dataset:
+    - agentic_trajectories_v2_curations_v1
+    - agentic_eval_benchmarks_v1
+  model: qwen35_9b_lora_longctx_v1
+  metric: agentic_topk_hit_v1
+params:
+  data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2
+  smoke_data_dir: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke
+  train_file: assets/experiments/c009_agentic_mil_v2/cur5_last_token_robust_v1/cur5scale_clean.jsonl
+  smoke_train_file: assets/experiments/c009_agentic_mil_v2/audit_and_curate_v2/smoke/curations/cur4_expanded_web_balanced.jsonl
+  pooling_mode: last_token
+  warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  drop_leading_user_step: true
+  drop_final_answer_turn: false
+  use_canonical_agents: true
+  strip_terminate: true
+  num_epochs: 3
+  batch_size: 16
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  weight_decay: 0.05
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  max_seq_len: 16384
+  eval_every_steps: 0
+  adaptive_grad_ckpt: true
+  skip_ep0_ood_eval: true
+  seed: 20261218
+  smoke_train_traces: 8
+  smoke_val_traces: 8
+  smoke_eval_per_split: 4
+  smoke_max_seq_len: 4096
+  arms:
+    # Scaled-up noise-free cur5 (no per-source cap, all clean mixed + max clean scale, last_token, 16k ctx)
+    cur5scale_last_prefbt025_s1:
+      train_file: assets/experiments/c009_agentic_mil_v2/cur5_last_token_robust_v1/cur5scale_clean.jsonl
+      pooling_mode: last_token
+      objective: sym_botk_mean
+      topk: 3
+      pairwise_bt_weight: 0.25
+      prefix_horizon_bt: true
+      prefix_horizon_trim_last: false
+      mask_last_step_in_train_pool: false
+      seed: 20261218
