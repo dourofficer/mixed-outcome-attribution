@@ -34,43 +34,48 @@ def main() -> None:
     steps = np.arange(1, T + 1)
 
     panels = [
-        ("Mean Pooling MIL", np.array(rec["mean_mil"]["valid_logits"], dtype=float), "#6c757d"),
-        ("Soft-Min MIL", np.array(rec["softmin_mil"]["valid_logits"], dtype=float), "#b83227"),
-        ("Bottom-$k$ Mean MIL (Ours)", np.array(rec["botk_mean_mil"]["valid_logits"], dtype=float), "#1a387a"),
+        ("Mean Pooling MIL", np.array(rec["mean_mil"]["valid_logits"], dtype=float), "#6C757D"),
+        ("Soft-Min MIL", np.array(rec["softmin_mil"]["valid_logits"], dtype=float), "#B83227"),
+        ("Bottom-$k$ Mean MIL (Ours)", np.array(rec["botk_mean_mil"]["valid_logits"], dtype=float), "#1A387A"),
     ]
 
     plt.rcParams.update({
         "font.family": "serif",
+        "font.serif": ["DejaVu Serif", "Liberation Serif", "Times New Roman"],
+        "mathtext.fontset": "cm",
+        "font.weight": "normal",
         "font.size": 8.0,
         "axes.labelsize": 8.2,
-        "axes.titlesize": 8.6,
-        "xtick.labelsize": 7.4,
-        "ytick.labelsize": 7.6,
+        "axes.titlesize": 8.5,
+        "axes.titleweight": "normal",
+        "xtick.labelsize": 7.5,
+        "ytick.labelsize": 7.5,
+        "axes.linewidth": 0.8,
         "axes.spines.top": False,
         "axes.spines.right": False,
     })
 
-    fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.05), sharey=True, dpi=300)
+    fig, axes = plt.subplots(1, 3, figsize=(7.05, 2.02), sharey=True, dpi=300)
 
     for idx_p, (ax, (title, z, color)) in enumerate(zip(axes, panels)):
         pred = logit_drop_pred(z)
 
-        ax.axhline(0.0, color="#bdc3c7", linewidth=0.65, linestyle=":", zorder=1)
-        ax.axvline(gt_pos, color="#1f802e", linewidth=1.15, linestyle="--", zorder=2)
-        ax.axvspan(gt_pos - 0.45, gt_pos + 0.45, color="#eaf7ec", alpha=0.85, zorder=0)
+        ax.axhline(0.0, color="#BDC3C7", linewidth=0.65, linestyle=":", zorder=1)
+        ax.axvline(gt_pos, color="#1F802E", linewidth=1.15, linestyle="--", zorder=2)
+        ax.axvspan(gt_pos - 0.45, gt_pos + 0.45, color="#EAF7EC", alpha=0.85, zorder=0)
 
-        ax.plot(steps, z, color=color, linewidth=1.45, marker="o", markersize=2.8, zorder=3)
+        ax.plot(steps, z, color=color, linewidth=1.45, marker="o", markersize=2.7, zorder=3)
         ax.scatter(
             [pred], [z[pred - 1]],
-            s=82, marker="*",
-            color="#1f802e" if pred == gt_pos else "#d97706",
+            s=80, marker="*",
+            color="#1F802E" if pred == gt_pos else "#D97706",
             edgecolor="black", linewidth=0.55, zorder=5,
         )
 
         # Ground-truth label placed cleanly in top margin
         ax.text(
             gt_pos - 0.6, 8.6, f"$t^*={gt_pos}$",
-            color="#1f802e", fontsize=7.4, fontweight="bold", ha="right", va="top",
+            color="#1F802E", fontsize=7.4, ha="right", va="top",
         )
 
         if idx_p == 0:
@@ -78,7 +83,7 @@ def main() -> None:
                 f"Pred. $\\hat{{t}}={pred}$\n(diluted)",
                 xy=(pred, z[pred - 1]),
                 xytext=(1.3, -9.8),
-                fontsize=7.0, fontweight="bold", color="#495057",
+                fontsize=7.0, color="#495057",
                 arrowprops=dict(arrowstyle="->", color="#495057", lw=0.85),
             )
         elif idx_p == 1:
@@ -86,31 +91,31 @@ def main() -> None:
                 f"Pred. $\\hat{{t}}={pred}$",
                 xy=(pred, z[pred - 1]),
                 xytext=(1.3, -6.5),
-                fontsize=7.0, fontweight="bold", color="#b83227",
-                arrowprops=dict(arrowstyle="->", color="#b83227", lw=0.85),
+                fontsize=7.0, color="#B83227",
+                arrowprops=dict(arrowstyle="->", color="#B83227", lw=0.85),
             )
             ax.annotate(
                 "Min at $t=21$\n(terminal)",
                 xy=(21, z[20]),
                 xytext=(14.5, -10.6),
-                fontsize=6.6, color="#b83227",
-                arrowprops=dict(arrowstyle="->", color="#b83227", lw=0.8),
+                fontsize=6.6, color="#B83227",
+                arrowprops=dict(arrowstyle="->", color="#B83227", lw=0.8),
             )
         else:
             ax.annotate(
                 f"Pred. $\\hat{{t}}={pred}=t^*$\n(exact match)",
                 xy=(pred, z[pred - 1]),
                 xytext=(1.5, -9.5),
-                fontsize=7.0, fontweight="bold", color="#1a387a",
-                arrowprops=dict(arrowstyle="->", color="#1a387a", lw=0.9),
+                fontsize=7.0, color="#1A387A",
+                arrowprops=dict(arrowstyle="->", color="#1A387A", lw=0.85),
             )
 
-        ax.set_title(title, fontweight="bold", pad=4)
+        ax.set_title(title, pad=4)
         ax.set_xlabel("Step $t$")
         ax.set_xticks([1, 5, 10, 14, 18, 21])
         ax.set_xlim(0.4, T + 0.7)
         ax.set_ylim(-11.5, 9.2)
-        ax.grid(axis="y", linestyle=":", alpha=0.38)
+        ax.grid(axis="y", linestyle=":", color="#BDC3C7", alpha=0.45)
 
     axes[0].set_ylabel("Step-validity logit $z_t$")
 

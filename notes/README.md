@@ -6,3 +6,4 @@ Everything [RESEARCHER] writes lives in this folder. It was started on 2026-12-0
 - `tutorial/cpstyle.tex`: the box and colour style the proposal uses. Nothing else of the tutorial is here.
 - `reports/2026-12-03-mixed-outcome-attribution/`: the technical report of the pilot (campaign C001). `./build.sh` runs `make_assets.py`, which rebuilds `generated/` and `figures/` from the result files under `assets/experiments/c001_outcome_only_pilot/`, then compiles `report.tex`.
 - `background/pps02_labelfree.pdf`: the earlier proposal on label-free attribution (a hazard model on the flow of trajectories), PDF only; its source is `../failure-attribution-research/notes/proposals/pps02_labelfree.tex`.
+- `writing_guide/writing_guide.{tex,pdf}`: general writing, typography, color palette, plot styling, and layout guide (with DON'T/DO tables and a visual Gallery) to follow for all technical reports.

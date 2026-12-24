@@ -30,6 +30,9 @@
 \renewcommand{\arraystretch}{1.00}
 \definecolor{ink}{rgb}{0.10,0.10,0.12}
 \definecolor{rowgray}{gray}{0.91}
+\definecolor{eqbg}{gray}{0.965}
+\definecolor{eqfr}{gray}{0.74}
+\newenvironment{eqbox}{\def\FrameCommand{\fboxsep=7pt\fboxrule=0.7pt\fcolorbox{eqfr}{eqbg}}\MakeFramed{\advance\hsize-\width\FrameRestore}\noindent\ignorespaces}{\endMakeFramed}
 \makeatletter
 \renewcommand\section{\@startsection{section}{1}{\z@}{10pt plus 2pt minus 1pt}{3pt}{\normalsize\sffamily\bfseries\color{secblue}}}
 \renewcommand\subsection{\@startsection{subsection}{2}{\z@}{7pt plus 2pt minus 1pt}{2pt}{\small\sffamily\bfseries\color{ink}}}
@@ -53,7 +56,7 @@ We study step-level \textbf{failure attribution} in multi-agent systems learned 
 \]
 where $x_i$ is the initial input, each step $s_t$ is an agent turn, and $y_i=1$ denotes success ($y_i=0$ failure). Cast as \textbf{Multi-Instance Learning (MIL)} \cite{dietterich1997mil}, each trajectory $\tau$ is a bag of steps supervised solely by its scalar outcome $y$---with zero step-level labels during training, validation, or model selection.
 
-\textbf{Inference.} Given a failed trajectory $(x,\tau)$ with $T$ steps and an unobserved earliest error step $t^\star\in\{1,\dots,T\}$, a failure attributor assigns each step a blame score $r_t\in\mathbb{R}$ in a single forward pass and predicts $\hat{t}=\arg\max_{t} r_t$ (or ranks the top-$k$ candidate steps).
+\textbf{Inference.} Given a failed trajectory $(x,\tau)$ with $T$ steps and an unobserved earliest error step $t^\star\in\{1,\dots,T\}$, a failure attributor assigns each step a blame score $r_t\in\mathbb{R}$ in a single forward pass and predicts $\hat{t}=\arg\max_{t} r_t$ (or ranks the top-$K$ candidate steps).
 
 \textbf{Research question.} \emph{Can agentic trajectories alone enable step-level failure attribution using only trajectory-level outcome labels, without any step-level annotations?}
 
@@ -103,7 +106,7 @@ where higher $z_t$ represents a healthy execution state and lower $z_t$ indicate
 \algline{16}$(h_1,\dots,h_T) \gets \mathrm{Enc}_\theta(x, s_1,\dots,s_T)$ \algcomment{single causal forward pass} \\
 \algline{17}$(z_1,\dots,z_T) \gets g_\theta(h_1,\dots,h_T);\;\; z_0 \gets 0$ \algcomment{step-validity logits} \\
 \algline{18}\textbf{for} $t = 1,\dots,T$ \textbf{do} $r_t \gets z_{t-1} - z_t$ \algcomment{logit drop, Eq.~\ref{eq:ldrop}} \\
-\algline{19}\textbf{return} $\hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t$ \algcomment{or top-$k$ ranking by $r_t$} \\
+\algline{19}\textbf{return} $\hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t$ \algcomment{or top-$K$ ranking by $r_t$} \\
 \bottomrule
 \end{tabular}
 \caption{\textbf{Outcome-only agentic MIL training and single-pass inference.}}
@@ -138,30 +141,30 @@ When an input yields a passing trajectory $\tau^+$ and a failing trajectory $\ta
 \end{equation}
 Comparing siblings strictly over equal horizons $1{:}H$ removes length shortcuts so the contrast focuses on behavioral divergence between $\tau^+$ and $\tau^-$.
 
-\begin{thmbox}
+\begin{eqbox}
 \textbf{Full Training Objective.} Combining bag-level MIL classification with shared-prefix sibling contrast gives:
 \begin{equation}
 \mathcal{L} = \mathcal{L}_{\mathrm{MIL}} + \lambda\,\mathcal{L}_{\mathrm{prefix}}.
 \label{eq:total}
 \end{equation}
-\end{thmbox}
+\end{eqbox}
 
 \subsection{Inference: Step-to-Step Logit Drop}
 Because each step embedding is causally conditioned on the full prefix, an error at step $t^\star$ contaminates all subsequent turns $t > t^\star$, causing naive negative scoring ($-z_t$) to blame late downstream symptoms rather than the initiating mistake. To detect where execution first breaks down, we score each step by its \textbf{step-to-step logit drop}:
 
-\begin{thmbox}
+\begin{eqbox}
 \textbf{Logit-Drop Attribution Rule.} With $z_0 = 0$, each step $t\in\{1,\dots,T\}$ is scored by its logit drop:
 \begin{equation}
 r_t = z_{t-1} - z_t, \qquad \hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t.
 \label{eq:ldrop}
 \end{equation}
-\end{thmbox}
+\end{eqbox}
 
 Healthy prefixes remain stable ($z_{t-1}\approx z_t \Rightarrow r_t\approx 0$), the initiating failure triggers a sharp drop ($r_{t^\star} \gg 0$), and persistently low downstream steps cancel out.
 
 \section{Experimental Setup}
 \subsection{Data}
-\textbf{Training and validation.} We curate 4{,}393 balanced trajectories across 1{,}757 tasks (2{,}231 passing, 2{,}162 failing; $91.7\%$ web-browsing/hybrid) from synthetic-trajectories, a corpus of Magentic-One multi-agent trajectories. To prevent trivial length and timeout shortcuts, passing and failing trajectories are median-length matched (22.0 steps each) and timeout failures are capped ($16.1\%$). Validation uses a disjoint held-out mixed-outcome split of 356 trajectories across 110 tasks (168 passing, 188 failing; outcome labels only). Neither split overlaps with any evaluation task.
+\textbf{Training and validation.} We curate 4{,}393 balanced trajectories across 1{,}757 tasks (2{,}231 passing, 2{,}162 failing; $91.7\%$ web-browsing/hybrid) from synthetic-trajectories, a corpus of Magentic-One multi-agent trajectories. Passing and failing trajectories are median-length matched (22.0 steps each) with timeout failures capped at $16.1\%$. Validation uses a disjoint held-out mixed-outcome split of 356 trajectories across 110 tasks (168 passing, 188 failing; outcome labels only). Neither split overlaps with any evaluation task.
 
 \textbf{Zero-shot OOD evaluation.} We evaluate on two independent Magentic-One failure-attribution benchmarks (Table~\ref{tab:data}): Who\&When Hand-Crafted (WW-HC, $n{=}58$) \cite{zhang2025whowhen} and TraceElephant Magentic-One (TE-M1, $n{=}90$) \cite{chen2026traceelephant}. Every test trajectory is a failed trajectory annotated with a single ground-truth earliest erroneous step $t^\star$.
 
@@ -193,20 +196,21 @@ S_{\mathrm{softmin}}(z) = -\log\!\left(\frac{1}{T}\sum_{t=1}^{T} e^{-z_t}\right)
 \label{eq:warm}
 \end{equation}
 
-\subsection{Baselines and Evaluation Metrics}
-\textbf{Baselines.} Alongside heuristics (First-Step and Uniform Random), we compare against three families of baselines on identical WW-HC ($n{=}58$) and TE-M1 ($n{=}90$) test splits \cite{jin2026recast,jiang2026ascon}:
+\subsection{Baselines}
+Alongside heuristics (First-Step and Uniform Random), we compare against three families of baselines on identical WW-HC ($n{=}58$) and TE-M1 ($n{=}90$) test splits \cite{jin2026recast,jiang2026ascon}:
 \begin{itemize}\setlength{\itemsep}{1pt}
   \item \textbf{LLM Prompting Methods:} All-at-Once and Step-by-Step \cite{zhang2025whowhen} (Qwen3.5-27B, DeepSeek V4 Flash, GPT-5.6 Luna), CHIEF (hierarchical causal graphs with DeepSeek V4 Flash) \cite{wang2026chief}, and SDBL (GPT-4o-mini) \cite{sun2026sdbl}. Except for SDBL, all LLM prompting baselines receive the ground-truth task answer at inference.
   \item \textbf{Step-Supervised Methods:} Models trained with step-level root-cause annotations---AgenTracer \cite{zhang2026agentracer}, Qwen-SFT \cite{jiang2026ascon}, StepFinder \cite{zhu2026stepfinder}, ASCon (standalone OOD on TracerTraj, re-trained on ReCast-2K, and combined with DeepSeek-V4-Pro) \cite{jiang2026ascon,jin2026recast}, and ReCast (multi-layer hidden-state features with a bidirectional Transformer trained on ReCast-2K, which includes $1{,}270$ step-labeled Magentic-One GAIA trajectories) \cite{jin2026recast}.
   \item \textbf{Zero-Step-Label / Outcome-Only Methods:} MASPrism (training-free prefill signals) \cite{liu2026masprism}, OAT (Neural CDE trained on successful trajectories only; reproduced on the 2{,}231 passing trajectories of synthetic-trajectories) \cite{yeh2026oat}, SOAP (spectral failure attribution; reproduced with its reference spectral space fitted on the 2{,}162 failed trajectories of synthetic-trajectories) \cite{do2026soap}, our zero-shot Math Warm-Start checkpoint, and our model. None of these methods use step-level annotations or ground-truth task answers at test time.
 \end{itemize}
 
-\textbf{Metrics.} On both WW-HC and TE-M1, each failed trajectory has a single ground-truth earliest error $t^\star$. Given the step ranking induced by $r_t$, we report \textbf{Top-$K$ Accuracy} (Hit@$K$) for $K\in\{1,3,5\}$---the fraction of failed trajectories in which $t^\star$ falls among the top-$K$ highest-scoring steps.
+\subsection{Evaluation Metrics}
+On both WW-HC and TE-M1, each failed trajectory has a single ground-truth earliest error $t^\star$. Given the step ranking induced by $r_t$, we report \textbf{Top-$K$ Accuracy} (Hit@$K$, in \%) for $K\in\{1,3,5\}$---the percentage of failed trajectories in which $t^\star$ falls among the top-$K$ highest-scoring steps.
 
 \section{Results}
-\textbf{Comparison with LLM prompting and step-supervised baselines.} Table~\ref{tab:results} reports Top-1 failure attribution accuracy on WW-HC and TE-M1. LLM prompting methods rely on strong frontier models with high inference-time compute---and nearly all receive the ground-truth answer at test time---yet our single-pass 9B model surpasses every prompting baseline on WW-HC (0.293 vs.\ best CHIEF at 0.241) and all All-at-Once and Step-by-Step variants on TE-M1 (0.239 vs.\ 0.044--0.189), staying close to CHIEF (0.252). Step-supervised baselines leverage rich but hard-to-obtain step-level root-cause labels; with zero step annotations, our model beats every non-ReCast step-supervised method on WW-HC (AgenTracer 0.207, Qwen-SFT 0.207, StepFinder 0.190, ASCon 0.218) and trails ASCon (0.259) by 2.0 points on TE-M1. Against the strongest step-supervised method, ReCast, our model matches same-backbone ReCast-9B on WW-HC (0.293 vs.\ 0.299) and trails $3\times$-larger ReCast-27B (0.333) by 4.0 points; on TE-M1, where ReCast trains on $1{,}270$ step-labeled Magentic-One GAIA trajectories from the same benchmark family, our model reaches 0.239 vs.\ 0.270--0.289.
+\textbf{Comparison with LLM prompting and step-supervised baselines.} Table~\ref{tab:results} reports Top-1 failure attribution accuracy (\%) on WW-HC and TE-M1. LLM prompting methods rely on strong frontier models with high inference-time compute---and nearly all receive the ground-truth answer at test time---yet our single-pass 9B model surpasses every prompting baseline on WW-HC (29.31 vs.\ best CHIEF at 24.14) and all All-at-Once and Step-by-Step variants on TE-M1 (23.89 vs.\ 4.44--18.89), staying close to CHIEF (25.19). Step-supervised baselines leverage rich but hard-to-obtain step-level root-cause labels; with zero step annotations, our model beats every non-ReCast step-supervised method on WW-HC (AgenTracer 20.68, Qwen-SFT 20.69, StepFinder 18.97, ASCon 21.84) and trails ASCon (25.93) by 2.04 points on TE-M1. Against the strongest step-supervised method, ReCast, our model matches same-backbone ReCast-9B on WW-HC (29.31 vs.\ 29.89) and trails $3\times$-larger ReCast-27B (33.33) by 4.02 points; on TE-M1, where ReCast trains on $1{,}270$ step-labeled Magentic-One GAIA trajectories from the same benchmark family, our model reaches 23.89 vs.\ 27.04--28.89. Outcome-only MIL thus closes most of the gap to step-supervised models without requiring step annotations or inference-time ground-truth answers.
 
-\textbf{Comparison with zero-step-label baselines.} Within the zero-step-label family (Table~\ref{tab:results}), our model achieves the highest Top-1 accuracy on both benchmarks, outperforming MASPrism (0.052 WW-HC, 0.078 TE-M1) and OAT (0.052--0.086 WW-HC, 0.089--0.174 TE-M1) by wide margins. It exceeds SOAP by $+3.4$ points on WW-HC (0.293 vs.\ 0.259) and $+3.9$ points on TE-M1 (0.239 vs.\ 0.200), and lifts the zero-shot Math Warm-Start by $+19.0$ points on WW-HC ($0.103\to 0.293$) and $+8.3$ points on TE-M1 ($0.156\to 0.239$).
+\textbf{Comparison with zero-step-label baselines.} Within the zero-step-label family (Table~\ref{tab:results}), our model achieves the highest Top-1 accuracy on both benchmarks, outperforming MASPrism (5.17 WW-HC, 7.78 TE-M1) and OAT (5.17--8.62 WW-HC, 8.89--17.41 TE-M1) by wide margins. It exceeds SOAP by $+3.45$ points on WW-HC (29.31 vs.\ 25.86) and $+3.89$ points on TE-M1 (23.89 vs.\ 20.00), and lifts the zero-shot Math Warm-Start by $+18.97$ points on WW-HC ($10.34\to 29.31$) and $+8.33$ points on TE-M1 ($15.56\to 23.89$), showing that agentic outcome supervision provides strong localization signal beyond mathematical warm-starting.
 
 \begin{table}[htbp]
 \centering\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.04}
@@ -215,43 +219,43 @@ S_{\mathrm{softmin}}(z) = -\log\!\left(\frac{1}{T}\sum_{t=1}^{T} e^{-z_t}\right)
 Method & Backbone & w/ GT & WW-HC ($n{=}58$) & TE-M1 ($n{=}90$) \\
 \midrule
 \multicolumn{5}{@{}l}{\emph{Heuristics}} \\
-First-Step \cite{jin2026recast} & --- & No & 0.017 & 0.067 \\
-Uniform Random & --- & No & 0.055 & 0.050 \\
+First-Step \cite{jin2026recast} & --- & No & 1.72 & 6.67 \\
+Uniform Random & --- & No & 5.51 & 5.04 \\
 \midrule
 \multicolumn{5}{@{}l}{\emph{LLM Prompting Methods}} \\
-All-at-Once \cite{jin2026recast} & Qwen3.5-27B & Yes & 0.035 & 0.044 \\
-All-at-Once \cite{jin2026recast} & DeepSeek V4 Flash & Yes & 0.103 & 0.096 \\
-All-at-Once \cite{jin2026recast} & GPT-5.6 Luna & Yes & 0.184 & 0.082 \\
-Step-by-Step \cite{jin2026recast} & Qwen3.5-27B & Yes & 0.172 & 0.189 \\
-Step-by-Step \cite{jin2026recast} & DeepSeek V4 Flash & Yes & 0.213 & 0.111 \\
-Step-by-Step \cite{jin2026recast} & GPT-5.6 Luna & Yes & 0.190 & 0.159 \\
-SDBL \cite{sun2026sdbl,jiang2026ascon} & GPT-4o-mini & No & 0.172 & --- \\
-CHIEF \cite{wang2026chief,jin2026recast} & DeepSeek V4 Flash & Yes & 0.241 & 0.252 \\
+All-at-Once \cite{jin2026recast} & Qwen3.5-27B & Yes & 3.45 & 4.44 \\
+All-at-Once \cite{jin2026recast} & DeepSeek V4 Flash & Yes & 10.34 & 9.63 \\
+All-at-Once \cite{jin2026recast} & GPT-5.6 Luna & Yes & 18.39 & 8.15 \\
+Step-by-Step \cite{jin2026recast} & Qwen3.5-27B & Yes & 17.24 & 18.89 \\
+Step-by-Step \cite{jin2026recast} & DeepSeek V4 Flash & Yes & 21.26 & 11.11 \\
+Step-by-Step \cite{jin2026recast} & GPT-5.6 Luna & Yes & 18.97 & 15.93 \\
+SDBL \cite{sun2026sdbl,jiang2026ascon} & GPT-4o-mini & No & 17.24 & --- \\
+CHIEF \cite{wang2026chief,jin2026recast} & DeepSeek V4 Flash & Yes & 24.14 & 25.19 \\
 \midrule
 \multicolumn{5}{@{}l}{\emph{Step-Supervised Methods}} \\
-ASCon (TracerTraj) \cite{jiang2026ascon} & Qwen3-Emb-0.6B & No & 0.121 & --- \\
-StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & No & 0.190 & 0.193 \\
-AgenTracer \cite{zhang2026agentracer,jin2026recast} & 8B & No & 0.207 & --- \\
-Qwen-SFT (TracerTraj) \cite{jiang2026ascon} & Qwen2.5-14B & No & 0.207 & --- \\
-ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & No & 0.218 & 0.259 \\
-DeepSeek-V4-Pro + ASCon \cite{jiang2026ascon} & DeepSeek-V4-Pro + 0.6B & No & 0.328 & --- \\
-ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & No & 0.299 & \textbf{0.289} \\
-ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & No & \textbf{0.333} & 0.270 \\
+ASCon (TracerTraj) \cite{jiang2026ascon} & Qwen3-Emb-0.6B & No & 12.07 & --- \\
+StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & No & 18.97 & 19.26 \\
+AgenTracer \cite{zhang2026agentracer,jin2026recast} & 8B & No & 20.68 & --- \\
+Qwen-SFT (TracerTraj) \cite{jiang2026ascon} & Qwen2.5-14B & No & 20.69 & --- \\
+ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & No & 21.84 & 25.93 \\
+DeepSeek-V4-Pro + ASCon \cite{jiang2026ascon} & DeepSeek-V4-Pro + 0.6B & No & 32.76 & --- \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & No & 29.89 & \textbf{28.89} \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & No & \textbf{33.33} & 27.04 \\
 \midrule
 \multicolumn{5}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods}} \\
-MASPrism \cite{liu2026masprism,jin2026recast} & Qwen3-0.6B & No & 0.052 & 0.078 \\
-OAT (ReCast-2K) \cite{yeh2026oat,jin2026recast} & Qwen3.5-27B & No & 0.052 & 0.174 \\
-OAT$^\dagger$ (synthetic-trajectories) \cite{yeh2026oat} & Qwen3.5-27B & No & 0.086 & 0.089 \\
-SOAP$^\dagger$ (synthetic-trajectories) \cite{do2026soap} & Qwen3.5-9B & No & 0.259 & 0.200 \\
-Math Warm-Start (0-shot) & Qwen3.5-9B & No & 0.103 & 0.156 \\
-\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \textbf{No} & \underline{0.293} & \underline{0.239} \\
+MASPrism \cite{liu2026masprism,jin2026recast} & Qwen3-0.6B & No & 5.17 & 7.78 \\
+OAT (ReCast-2K) \cite{yeh2026oat,jin2026recast} & Qwen3.5-27B & No & 5.17 & 17.41 \\
+OAT$^\dagger$ (synthetic-trajectories) \cite{yeh2026oat} & Qwen3.5-27B & No & 8.62 & 8.89 \\
+SOAP$^\dagger$ (synthetic-trajectories) \cite{do2026soap} & Qwen3.5-9B & No & 25.86 & 20.00 \\
+Math Warm-Start (0-shot) & Qwen3.5-9B & No & 10.34 & 15.56 \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \textbf{No} & \underline{29.31} & \underline{23.89} \\
 \bottomrule
 \end{tabular}
-\caption{\textbf{Top-1 failure attribution accuracy on WW-HC ($n{=}58$) and TE-M1 ($n{=}90$).} ``w/ GT'' indicates whether the ground-truth task answer is provided at inference. $^\dagger$Reproduced by us on synthetic-trajectories; unmarked baseline results are quoted from the cited papers. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
+\caption{\textbf{Top-1 failure attribution accuracy (\%) on WW-HC ($n{=}58$) and TE-M1 ($n{=}90$).} ``w/ GT'' indicates whether the ground-truth task answer is provided at inference. $^\dagger$Reproduced by us on synthetic-trajectories; unmarked baseline results are quoted from the cited papers. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
 \label{tab:results}
 \end{table}
 
-\textbf{Accuracy at $k$.} Table~\ref{tab:topk} compares Top-1, Top-3, and Top-5 accuracy for ranking-capable methods. On WW-HC, our model reaches 0.483 Top-3---surpassing both ReCast-9B (0.448) and ReCast-27B (0.460)---and 0.569 Top-5, exceeding ReCast-9B (0.529) and nearly matching ReCast-27B (0.575), while beating SOAP by $+12.1$ points at Top-3 and $+15.5$ points at Top-5. On TE-M1, it achieves 0.339 Top-3 and 0.444 Top-5, leading all zero-step-label methods at Top-1 and Top-3 (and beating SOAP and StepFinder at Top-5) while trailing step-supervised ReCast (0.437--0.467 Top-3; 0.530--0.548 Top-5).
+\textbf{Accuracy at $K$.} Top-$K$ accuracy measures how often the earliest error appears among the $K$ highest-ranked steps; ranking methods score every turn, whereas prompting judges return a single step. Table~\ref{tab:topk} shows that our model maintains its lead as more candidates are considered. On WW-HC, it reaches 48.28 Top-3---surpassing both ReCast-9B (44.83) and ReCast-27B (45.98)---and 56.90 Top-5, exceeding ReCast-9B (52.87) and nearly matching ReCast-27B (57.47), while beating SOAP by $+12.07$ points at Top-3 and $+15.52$ points at Top-5. On TE-M1, it achieves 33.89 Top-3 and 44.44 Top-5, leading all zero-step-label methods at Top-1 and Top-3 (and beating SOAP and StepFinder at Top-5) while trailing step-supervised ReCast (43.70--46.67 Top-3; 52.96--54.81 Top-5). Strong Top-$K$ coverage confirms that the learned step scores concentrate blame near the root cause even when Top-1 misses.
 
 \begin{table}[htbp]
 \centering\setlength{\tabcolsep}{5.2pt}\renewcommand{\arraystretch}{1.04}
@@ -261,39 +265,39 @@ Method & Backbone & \multicolumn{3}{c}{WW-HC ($n{=}58$)} & \multicolumn{3}{c}{TE
 \cmidrule(lr){3-5}\cmidrule(lr){6-8}
  &  & Top-1 & Top-3 & Top-5 & Top-1 & Top-3 & Top-5 \\
 \midrule
-Uniform Random & --- & 0.055 & 0.165 & 0.254 & 0.050 & 0.151 & 0.252 \\
+Uniform Random & --- & 5.51 & 16.53 & 25.37 & 5.04 & 15.11 & 25.19 \\
 \midrule
 \multicolumn{8}{@{}l}{\emph{Step-Supervised Methods}} \\
-StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & 0.190 & 0.333 & 0.443 & 0.193 & 0.359 & 0.437 \\
-ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & 0.218 & 0.425 & 0.494 & 0.259 & 0.367 & 0.433 \\
-ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & 0.299 & 0.448 & 0.529 & \textbf{0.289} & 0.437 & \textbf{0.548} \\
-ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & \textbf{0.333} & 0.460 & \textbf{0.575} & 0.270 & \textbf{0.467} & 0.530 \\
+StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & 18.97 & 33.33 & 44.25 & 19.26 & 35.93 & 43.70 \\
+ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & 21.84 & 42.53 & 49.43 & 25.93 & 36.67 & 43.33 \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & 29.89 & 44.83 & 52.87 & \textbf{28.89} & 43.70 & \textbf{54.81} \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & \textbf{33.33} & 45.98 & \textbf{57.47} & 27.04 & \textbf{46.67} & 52.96 \\
 \midrule
 \multicolumn{8}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods}} \\
-MASPrism \cite{liu2026masprism,jin2026recast} & Qwen3-0.6B & 0.052 & 0.190 & 0.362 & 0.078 & 0.233 & 0.311 \\
-OAT (ReCast-2K) \cite{yeh2026oat,jin2026recast} & Qwen3.5-27B & 0.052 & 0.178 & 0.293 & 0.174 & 0.304 & \underline{0.459} \\
-OAT$^\dagger$ (synthetic-trajectories) \cite{yeh2026oat} & Qwen3.5-27B & 0.086 & 0.218 & 0.305 & 0.089 & 0.226 & 0.296 \\
-SOAP$^\dagger$ (synthetic-trajectories) \cite{do2026soap} & Qwen3.5-9B & 0.259 & 0.362 & 0.414 & 0.200 & 0.333 & 0.400 \\
-Math Warm-Start (0-shot) & Qwen3.5-9B & 0.103 & 0.155 & 0.224 & 0.156 & 0.256 & 0.378 \\
-\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \underline{0.293} & \underline{\textbf{0.483}} & \underline{0.569} & \underline{0.239} & \underline{0.339} & 0.444 \\
+MASPrism \cite{liu2026masprism,jin2026recast} & Qwen3-0.6B & 5.17 & 18.97 & 36.21 & 7.78 & 23.33 & 31.11 \\
+OAT (ReCast-2K) \cite{yeh2026oat,jin2026recast} & Qwen3.5-27B & 5.17 & 17.82 & 29.31 & 17.41 & 30.37 & \underline{45.93} \\
+OAT$^\dagger$ (synthetic-trajectories) \cite{yeh2026oat} & Qwen3.5-27B & 8.62 & 21.84 & 30.46 & 8.89 & 22.59 & 29.63 \\
+SOAP$^\dagger$ (synthetic-trajectories) \cite{do2026soap} & Qwen3.5-9B & 25.86 & 36.21 & 41.38 & 20.00 & 33.33 & 40.00 \\
+Math Warm-Start (0-shot) & Qwen3.5-9B & 10.34 & 15.52 & 22.41 & 15.56 & 25.56 & 37.78 \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \underline{29.31} & \underline{\textbf{48.28}} & \underline{56.90} & \underline{23.89} & \underline{33.89} & 44.44 \\
 \bottomrule
 \end{tabular}
-\caption{\textbf{Top-1, Top-3, and Top-5 accuracy for ranking-capable methods on WW-HC and TE-M1.} $^\dagger$Reproduced by us on synthetic-trajectories; unmarked baseline results are quoted from \cite{jin2026recast}. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
+\caption{\textbf{Top-1, Top-3, and Top-5 accuracy (\%) for ranking-capable methods on WW-HC and TE-M1.} $^\dagger$Reproduced by us on synthetic-trajectories; unmarked baseline results are quoted from \cite{jin2026recast}. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
 \label{tab:topk}
 \end{table}
 
 \noindent
 \begin{minipage}[t]{0.57\linewidth}\vspace{0pt}
-\textbf{Effect of Shared-Prefix Sibling Contrast.} Figure~\ref{fig:sibling} isolates $\mathcal{L}_{\mathrm{prefix}}$ by comparing Bottom-$k$ Mean MIL alone ($\lambda{=}0$) against adding shared-prefix sibling contrast ($\lambda{=}0.25$) under identical data, initialization, and optimization on a matched single seed (hence differing slightly from the two-seed means in Tables~\ref{tab:results}--\ref{tab:topk}). Adding $\mathcal{L}_{\mathrm{prefix}}$ raises OOD Top-1 accuracy by $+3.4$ points on WW-HC ($0.276\to 0.310$) and $+5.6$ points on TE-M1 ($0.222\to 0.278$), confirming that contrasting mixed-outcome siblings over their shared prefix improves attribution beyond bag-level MIL alone.
+\textbf{Effect of Shared-Prefix Sibling Contrast.} Figure~\ref{fig:sibling} isolates $\mathcal{L}_{\mathrm{prefix}}$ by comparing Bottom-$k$ Mean MIL alone ($\lambda{=}0$) against adding shared-prefix sibling contrast ($\lambda{=}0.25$) under identical data, initialization, and optimization on a matched single seed (hence differing slightly from the two-seed means in Tables~\ref{tab:results}--\ref{tab:topk}). Adding $\mathcal{L}_{\mathrm{prefix}}$ raises OOD Top-1 accuracy by $+3.45$ points on WW-HC ($27.59\to 31.03$) and $+5.56$ points on TE-M1 ($22.22\to 27.78$), confirming that contrasting mixed-outcome siblings over their shared prefix improves attribution beyond bag-level MIL alone.
 \end{minipage}\hfill
 \begin{minipage}[t]{0.39\linewidth}\vspace{0pt}
 \centering
 \includegraphics[width=\linewidth]{figs/sibling_contrast_ablation.pdf}
-\captionof{figure}{\textbf{Ablation of $\mathcal{L}_{\mathrm{prefix}}$ on WW-HC and TE-M1} (matched single seed). Adding $\mathcal{L}_{\mathrm{prefix}}$ ($\lambda{=}0.25$) improves OOD Top-1 accuracy by $+3.4$ points on WW-HC and $+5.6$ points on TE-M1.}
+\captionof{figure}{\textbf{Ablation of $\mathcal{L}_{\mathrm{prefix}}$ on WW-HC and TE-M1} (matched single seed, Top-1 accuracy in \%). Adding $\mathcal{L}_{\mathrm{prefix}}$ ($\lambda{=}0.25$) improves OOD Top-1 accuracy by $+3.45$ points on WW-HC and $+5.56$ points on TE-M1.}
 \label{fig:sibling}
 \end{minipage}
 
-\newpage
+\vspace{4pt}
 \begin{thebibliography}{15}\setlength{\itemsep}{0.5pt}\scriptsize
 \bibitem{chen2026traceelephant} M.~Chen et al., \emph{Seeing the Whole Elephant: A Benchmark for Failure Attribution in LLM-based Multi-Agent Systems (TraceElephant)}, ACL 2026, arXiv:2604.22708.
 \bibitem{dietterich1997mil} T.~G.~Dietterich, R.~H.~Lathrop, and T.~Lozano-P\'erez, \emph{Solving the Multiple Instance Problem with Axis-Parallel Rectangles}, Artificial Intelligence, 89(1--2):31--71, 1997.

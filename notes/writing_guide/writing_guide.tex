@@ -1,0 +1,426 @@
+% General Technical Report Writing Guide
+% Build: ./build.sh  (pdflatex twice; output writing_guide.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.45cm,top=1.1cm,bottom=1.15cm,footskip=0.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{framed}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt,hypcap=false]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.25em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.4pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.94}
+\renewcommand{\bottomfraction}{0.94}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.90}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.12}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\definecolor{rowgray}{gray}{0.91}
+
+% Neutral light-gray framed boxes (restrained, non-colorful)
+\definecolor{eqbg}{gray}{0.965}
+\definecolor{eqfr}{gray}{0.74}
+\newenvironment{eqbox}{\def\FrameCommand{\fboxsep=7pt\fboxrule=0.7pt\fcolorbox{eqfr}{eqbg}}\MakeFramed{\advance\hsize-\width\FrameRestore}\noindent\ignorespaces}{\endMakeFramed}
+\newenvironment{neutralbox}[1][]{%
+  \def\FrameCommand{\fboxsep=7pt\fboxrule=0.7pt\fcolorbox{eqfr}{eqbg}}%
+  \MakeFramed{\advance\hsize-\width\FrameRestore}%
+  \if\relax\detokenize{#1}\relax\else
+    {\noindent\textcolor{ink}{\sffamily\bfseries #1}\par\nobreak\vspace{3pt}}%
+  \fi\noindent\ignorespaces}{\endMakeFramed}
+
+% Consolidated figure palette swatches
+\definecolor{palNavy}{HTML}{1A387A}
+\definecolor{palGreen}{HTML}{1F802E}
+\definecolor{palRed}{HTML}{B83227}
+\definecolor{palAmber}{HTML}{D97706}
+\definecolor{palPurple}{HTML}{6B3FA0}
+\definecolor{palSlate}{HTML}{6C757D}
+\definecolor{palLight}{HTML}{EAF0FA}
+\definecolor{palMid}{HTML}{8EABD9}
+\newcommand{\swatch}[1]{\fcolorbox{black!25}{#1}{\rule{0pt}{5.5pt}\hspace{8pt}}}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{9.5pt plus 2pt minus 1pt}{3pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{7pt plus 2pt minus 1pt}{2pt}{\small\sffamily\bfseries\color{ink}}}
+\makeatother
+
+% Compact 3-column DON'T / DO table columns (footnotesize for scalability)
+\newcolumntype{P}{>{\raggedright\arraybackslash\bfseries\color{ink}}p{2.45cm}}
+\newcolumntype{D}{>{\raggedright\arraybackslash\columncolor{nobg}}X}
+\newcolumntype{O}{>{\raggedright\arraybackslash\columncolor{okbg}}X}
+
+% Algorithm exemplar helpers
+\newcommand{\Sk}{S_k}
+\newcommand{\algline}[1]{\makebox[1.45em][r]{\textbf{#1:}}\hspace{0.45em}}
+\newcommand{\algcomment}[1]{\hfill{\footnotesize\textcolor{ourfr}{$\triangleright$ #1}}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Technical Report Writing Guide}\\[2pt]
+{\small\textcolor{ourfr}{General Writing and Presentation Standards}}
+
+\section{Core Writing Principles}
+
+\textbf{Audience and focus.} Write for an expert reader with limited time. Foreground the research question, motivation, and empirical takeaways, and omit background the reader already knows. Report only the core method and the contrasts that directly motivate its design; exclude unrelated recipes, side experiments, and unused variants.
+
+\textbf{Conciseness and simplicity.} Deliver one clear, unmixed message per paragraph under the simplest setting possible. Cut transitional padding, meta-narration, and redundant restatements. Use the simplest accurate name for every method and component, dropping modifiers that distinguish variants absent from the report.
+
+\textbf{Scientific honesty.} Claim only what is directly supported by empirical evidence; never assert an unverified mechanism or causal explanation. Disclose warm-start initializations, baseline reproduction setups, and matched-subset ablations briefly and transparently.
+
+\textbf{Cross-check and scope consistency.} Verify that every number, total, and delta in prose matches its table or figure to the last digit. Whenever an ablation evaluates a different seed count or subset than the main table, state that scope difference explicitly so readers never wonder why two numbers disagree.
+
+\textbf{Main text versus appendix.} Keep the main text focused on conceptual methodology and primary findings. Defer minor implementation details, extended setups, and secondary checks to an appendix, or omit them when they do not affect the scientific takeaway.
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\linewidth}{@{}P@{\hspace{4pt}}D@{\hspace{4pt}}O@{}}
+\toprule
+Principle & \textbf{\textcolor{nofr}{DON'T}} & \textbf{\textcolor{okfr}{DO}} \\
+\midrule
+Audience and focus & Include two secondary recipes, failed side explorations, and an extra unrelated benchmark in a short report focused on one worked method. & Present only the worked method, keeping contrasting variants strictly when they motivate a core design choice (such as Mean and Soft-Min MIL motivating Bottom-$k$ Mean MIL). \\
+\addlinespace[2pt]
+Conciseness and simplicity & Name a method ``Symmetric Bottom-$k$ Mean MIL'' when no asymmetric variant is ever defined, tested, or discussed in the report. & Use the simplest accurate name: ``Bottom-$k$ Mean MIL.'' \\
+\addlinespace[2pt]
+Scientific honesty & When held-out failing trajectories still show sharp terminal drops under $\mathcal{L}_{\mathrm{prefix}}$, write: ``$\mathcal{L}_{\mathrm{prefix}}$ eliminates terminal-step collapse and removes final-answer cues.'' & Claim only what the data establish: ``Truncating siblings to their shared prefix $H=\min(T^+,T^-)$ removes length shortcuts and improves Top-1 accuracy by $+3.45$ to $+5.56$ points.'' \\
+\addlinespace[2pt]
+Scope consistency & Report 23.89 in Table 2 (two-seed mean) and 27.78 in Figure 3 (single seed) with no explanation of why the two values differ. & State explicitly in the ablation text and caption that Figure 3 evaluates a matched single seed whereas Tables 2--3 report two-seed means. \\
+\addlinespace[2pt]
+Main text vs.\ appendix & Spend two paragraphs of the main Results section detailing prompt serialization, truncation edge cases, and grid-search ranges. & Deliver only the core empirical takeaway in Results and point concisely to the appendix (``details in Appendix A.2''). \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Examples of core writing principles.} Each row pairs the violated or followed principle with self-contained examples.}
+\label{tab:core_examples}
+\end{center}
+
+\section{Typography, Notation, and Language}
+
+\textbf{Plain roman text.} Set all method names, dataset names, metrics, and configuration terms in plain roman text; never apply monospace or code-style formatting in prose or tables.
+
+\textbf{Human-readable naming.} Replace internal codenames, experiment identifiers, and abbreviated configuration labels with clear, standard English names.
+
+\textbf{Direct vocabulary.} Avoid coining unnecessary terms and avoid self-referential callbacks to private prior work; describe mechanisms neutrally and plainly.
+
+\textbf{Consistent terminology.} Pick one precise term for each recurring concept and use it uniformly across prose, equations, algorithms, tables, and figures.
+
+\textbf{Notation hygiene.} Define every mathematical symbol upon first use, keep symbols identical across prose, equations, and algorithms, and omit single-use symbols unless they clarify a core formula.
+
+\textbf{Numeric formatting.} Report percentage-scale metrics as percentages with two decimal places, indicating the percentage unit once in the table header, axis label, or caption rather than repeating percent signs in every cell.
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\linewidth}{@{}P@{\hspace{4pt}}D@{\hspace{4pt}}O@{}}
+\toprule
+Principle & \textbf{\textcolor{nofr}{DON'T}} & \textbf{\textcolor{okfr}{DO}} \\
+\midrule
+Plain roman \& naming & Format names in monospace or leak internal lab tags into a report: ``cur5'', ``L4\_keep\_te'', ``Exp 15'', or ``Ours (norm.)''. & Use plain roman, reader-facing names everywhere: ``synthetic-trajectories'', ``Ours'', and standard benchmark names. \\
+\addlinespace[2pt]
+Direct vocabulary & Refer to private prior notes or invent ungrounded jargon: ``Following our earlier study, logit drop locates the validity cliff from our math checkpoint.'' & Describe the rule neutrally: ``Step-to-step logit drop scores each turn by $r_t = z_{t-1}-z_t$; we initialize from a checkpoint trained on binary outcomes of mathematical reasoning trajectories.'' \\
+\addlinespace[2pt]
+Consistent terminology & Alternate across ``trace'', ``run'', and ``trajectory'' for the same object, or use imprecise informal verbs like ``Mean MIL smears scores''. & Use ``trajectory'' consistently across text, tables, and captions, and use precise verbs such as ``Mean MIL dilutes error signals''. \\
+\addlinespace[2pt]
+Notation \& formatting & Write $f(x)$ in Section 2.1 but $\mathrm{Enc}_\theta(x)$ in Algorithm 1, or print accuracy as ``0.293'' or ``29.3\%'' in table cells. & Keep $\mathrm{Enc}_\theta$ and $g_\theta$ identical across text and Algorithm 1; print accuracy as ``29.31'' with ``(\%)'' stated once in the header or caption. \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Examples of typography, notation, and language rules.}}
+\label{tab:typo_examples}
+\end{center}
+
+\section{Section-by-Section Structure}
+
+\textbf{Introduction.}
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Background} \emph{(optional):} Include only when explicitly requested to provide broader context and motivation.
+  \item \textbf{Problem Setup:} Define inputs, outputs, supervision, and the evaluation objective using the minimal notation needed for the method.
+  \item \textbf{Research Question:} State the central scientific question in one italicized sentence.
+  \item \textbf{Contributions:} Introduce with a bold inline heading (not a numbered subsection) followed by two to three tight bullets.
+\end{itemize}
+
+\textbf{Method.}
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Concept-focused prose:} Skip empty opening preview paragraphs and keep notation as simple as possible.
+  \item \textbf{Defer specifics:} Move architecture, adapter, optimization, and preprocessing details to Experimental Setup or an appendix.
+  \item \textbf{Visual highlights:} Frame the core training objective and inference rule in restrained light-gray boxes, and summarize the end-to-end procedure in one compact algorithmic float.
+\end{itemize}
+
+\textbf{Experimental Setup.} State facts concisely with zero justifications across four distinct parts (never merge Baselines and Evaluation Metrics):
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Data:} Separate training, validation, and test splits clearly, backed by a compact statistics table.
+  \item \textbf{Model and Optimization:} State concrete architectural, training, and seed-count specifications directly.
+  \item \textbf{Baselines:} Group baselines into categories matching the results tables verbatim; note reproduction data sources briefly here.
+  \item \textbf{Evaluation Metrics:} Define every reported metric cleanly in its own dedicated part.
+\end{itemize}
+
+\textbf{Results and Analysis.} Each paragraph serves one clear purpose and delivers one clean message, free of implementation clutter:
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Direct entry and mini-titles:} Never open with a meta-overview sentence; introduce each table or figure where first relevant, and lead every paragraph with a consistent noun-phrase mini-title (never a claim sentence or question).
+  \item \textbf{Four-beat paragraph arc:} (1) \emph{context/purpose} (what is tested or varied), (2) \emph{overall trend} (headline pattern pointing to the table or figure), (3) \emph{specific observations} (representative numbers and margins without narrating every cell), and (4) \emph{insight} \emph{(optional)} (a concise, confident takeaway without overclaiming).
+  \item \textbf{Shared defaults and pointers:} State shared Analysis defaults once at the start of the subsection, and defer secondary details via brief inline appendix pointers.
+\end{itemize}
+
+\textbf{Appendix.} Absorb implementation details and secondary studies so the main text stays focused on the core message:
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{A. Additional Experimental Details:} Extended corpus statistics, exact input formatting and truncation, hyperparameter grids and selection protocol, full baseline setups, compute/runtime tables, and synthetic data generation.
+  \item \textbf{B. Additional Ablation Studies:} Secondary sensitivity sweeps, representation or pooling checks, and sanity-check controls.
+  \item \textbf{C. Additional Results:} Secondary evaluation metrics, extra model or judge sweeps, and diagnostic bounds.
+  \item \textbf{Signposting:} Link subsections briefly inline and close the main Analysis with one signpost sentence listing deferred studies.
+\end{itemize}
+
+\textbf{Limitations and Next Steps.}
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Optional only:} Omit by default; include only when explicitly requested, pairing each limitation directly with a concrete remedy.
+\end{itemize}
+
+\newpage
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\linewidth}{@{}P@{\hspace{4pt}}D@{\hspace{4pt}}O@{}}
+\toprule
+Principle & \textbf{\textcolor{nofr}{DON'T}} & \textbf{\textcolor{okfr}{DO}} \\
+\midrule
+Method focus & Open Method with an empty preview paragraph and explain LoRA rank, LayerNorm, or GPU memory limits inside Section 2.1. & Open Section 2.1 directly with the conceptual encoder and scoring head $z_t = g(h_t)$; list LoRA, LayerNorm, and batch size factually in Section 3.2 without justification. \\
+\addlinespace[2pt]
+Setup without justification & Justify choices or narrate discarded runs: ``Due to GPU limits we use LoRA ($r=16$). We ran 3 seeds, dropped seed 2, and report 2.'' & State facts cleanly: ``We use Qwen3.5-9B with LoRA adapters ($r=16,\;\alpha=32$) and evaluate the final checkpoint averaged across 2 random seeds.'' \\
+\addlinespace[2pt]
+Setup separation & Merge Baselines and Evaluation Metrics into one combined subsection that buries metric definitions beneath baseline lists. & Present four distinct parts: Data, Model and Optimization, Baselines, and Evaluation Metrics. \\
+\addlinespace[2pt]
+Results leadings \& flow & Open with meta-narration (``Tables 2 and 3 compare our model. Three findings emerge:'') or lead paragraphs with full claims or questions. & Lead directly with consistent noun-phrase mini-titles: \textbf{Comparison with competitive baselines.} / \textbf{Accuracy at $k$.} / \textbf{Generalization across distributions.} \\
+\addlinespace[2pt]
+Contributions \& Limitations & Create a numbered ``\S1.1 Contributions'' subsection or append an unrequested ``Next Steps'' section. & Use a bold inline ``\textbf{Contributions.}'' lead-in and omit Limitations / Next Steps unless explicitly asked. \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Examples of section-structure rules.}}
+\label{tab:struct_examples}
+\end{center}
+
+\begin{neutralbox}[Good Paragraph Examples (Results and Analysis Cadence)]
+\textbf{Accuracy at $k$.} This metric measures how often the decisive error appears among the $k$ highest-ranked steps; ranking methods score every step, whereas prompting judges return only one. Table 3 shows that our model maintains its lead as more candidates are considered: on WW-HC, its top three steps recover the earliest error in 48.28\% of trajectories (36.21\% for SOAP), rising to 56.90\% within five steps. On TE-M1 it reaches 33.89\% at Top-3 and 44.44\% at Top-5, outperforming SOAP (33.33\% and 40.00\%) while trailing step-supervised ReCast (43.70--46.67\% at Top-3). Strong Top-$k$ coverage confirms that the learned step scores concentrate blame near the root cause even when Top-1 misses.\\[4pt]
+\textbf{Comparison with alternative scoring functions.} We compare our scoring rule against seven training-free alternatives while holding the backbone and splits fixed (Table 4; definitions in Appendix A.2). Our proposed score remains best on both benchmarks, reaching 39.15 on WW-AG compared with 18.52 for the strongest alternative. These results indicate that the localization signal resides in the targeted structure rather than in token perplexity or representation magnitude.\\[3pt]
+{\footnotesize\textcolor{ourfr}{\emph{Structure note:} Both paragraphs follow the four-beat arc—(1) context/purpose, (2) overall trend referencing the table, (3) specific representative numbers, and (4) a measured closing insight—while keeping implementation details in the appendix.}}
+\end{neutralbox}
+
+\section{Tables, Algorithms, Figures, and Visual Standards}
+
+\textbf{Tables.} Set data tables at normal body size (10pt) with clean horizontal rules and aligned numeric columns formatted as two-decimal percentages. Highlight the proposed method's row in light gray under a short, clean name. Leave quoted baseline rows unmarked and reserve a single dagger exclusively for reproduced baselines. Mark the overall best per column in bold and the best within the target method family with an underline across both primary and secondary tables. Separate the primary single-metric comparison (excluding summary average columns) from multi-metric rankings, using dedicated aligned sub-columns rather than slash-separated cells.
+
+\textbf{Standalone captions.} Begin every table and figure caption with a bold descriptive title followed by one to two factual sentences explaining visual markers and symbols so a reader skimming visuals alone understands the takeaway; omit seed counts or tuning caveats.
+
+\textbf{Algorithms.} Present the algorithm as a compact partial-page float in readable type. Keep every numbered step strictly algorithmic—explicit loops, one computation per line, fixed-width right-aligned line numbers—and move all natural-language explanations into right-aligned comments. Separate major phases and distinct loss components visually using shaded headers and light horizontal dividers.
+
+\textbf{Line charts.} When contrasting conceptual regimes on an illustrative example, use separate compact panels with a shared vertical axis, explicitly marking ground truth and every method's prediction while omitting unused hyperparameters.
+
+\textbf{Bar charts.} For compact ablation comparisons, use narrow grouped bars placed flush within each group, with direct two-decimal percentage labels, parenthetical deltas, light horizontal gridlines, and no top or right spines. Place the figure compactly on the right alongside its analysis paragraph so it conserves vertical space.
+
+\textbf{Heatmaps.} Format heatmaps with flush square cells (no interior gaps or enclosing box) and a single-hue sequential scale whose lightest stop remains visibly tinted against white. Place grouped column headers along the top using the exact benchmark names from the text and tables, annotate every cell with contrast-adaptive two-decimal values, omit the redundant colorbar whenever every cell carries its exact value (noting units in the caption), and align the figure compactly on the right alongside its analysis paragraph.
+
+\newpage
+\subsection{Color Palette and Plot Styling Standards}
+
+\begin{center}
+\setlength{\tabcolsep}{5.5pt}\renewcommand{\arraystretch}{1.06}
+\begin{tabularx}{\linewidth}{@{}cll>{\raggedright\arraybackslash}X@{}}
+\toprule
+Swatch & Role & Hex Code & Standard Usage \\
+\midrule
+\swatch{palNavy} & Primary / Proposed & \#1A387A & Proposed method curves, primary bars, headings, accent labels \\
+\swatch{palGreen} & Positive / Ground Truth & \#1F802E & Ground-truth lines, exact-match stars, DO highlights (tint \#EAF7EC) \\
+\swatch{palRed} & Negative / Failure & \#B83227 & Collapse or failure curves, DON'T highlights (tint \#FFF0EE) \\
+\swatch{palAmber} & Secondary Highlight & \#D97706 & Misprediction markers, secondary callout accents \\
+\swatch{palPurple} & Additional Variant & \#6B3FA0 & Extra model variants, ablation series, or multi-group bars (tint \#F3EEF9) \\
+\swatch{palSlate} & Neutral Baseline & \#6C757D & Baseline curves, muted bars (\#9AA3AD), gridlines (\#BDC3C7) \\
+\swatch{palLight}\hspace{1pt}\swatch{palMid}\hspace{1pt}\swatch{palNavy} & Sequential Heatmap & \#EAF0FA $\to$ \#1A387A & Single-hue heatmap scale (visibly tinted floor, grayscale-safe, white text above $\sim$60\% range) \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Consolidated publication color palette.} Harmonized across algorithm headers, line charts, bar charts, and heatmaps.}
+\label{tab:palette}
+\end{center}
+
+\textbf{Typography in figures.} Use regular (non-bold) serif fonts everywhere inside figures—including panel titles, axis labels, tick labels, bar values, callouts, legend entries, heatmap cells, and math expressions (Computer Modern or matching serif math font, never sans-serif fallback)—at 8.0--8.5 pt for titles and axis labels and 7.0--7.8 pt for ticks, group headers, and annotations. Size every figure directly to its target print width before export so text is never rescaled in LaTeX.
+
+\textbf{Geometry, line widths, and markers.} Use narrow bar widths (0.22--0.26) placed flush within each group in bar charts and flush square cells (equal aspect ratio, no gaps) in heatmaps. Set primary data curves to 1.4--1.6 pt, dashed reference lines to 1.1--1.2 pt, zero lines and bar edges to 0.6--0.7 pt, and axes spines to 0.8 pt. Set curve markers to 2.5--3.2 pt, prediction stars to 75--85 pt$^2$ with a 0.55 pt dark border, and callout arrows to 0.8--0.9 pt.
+
+\textbf{Opacity, framing, and export.} Hide top and right spines on line and bar charts, and hide all four outer spines on heatmaps so flush square cells on a visibly tinted floor read cleanly without gaps or an enclosing frame (omit colorbars when every cell is annotated). Draw dotted horizontal gridlines behind data at opacity 0.35--0.55, highlight bands on pale tints at opacity 0.80--0.85, and legend boxes at opacity 0.94 with a light border (\#DEE2E6). Export vector PDFs at 300 dpi with tight bounding boxes.
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{5pt}
+\begin{tabularx}{\linewidth}{@{}P@{\hspace{4pt}}D@{\hspace{4pt}}O@{}}
+\toprule
+Principle & \textbf{\textcolor{nofr}{DON'T}} & \textbf{\textcolor{okfr}{DO}} \\
+\midrule
+Table clarity & Shrink data tables to tiny script font, mark quoted rows with asterisks, add an average column, or pack ``29.31 / 48.28 / 56.90'' into one cell. & Use normal 10pt text, gray shading on ``Ours'', unmarked quoted rows with $\dagger$ for reproductions, bold overall best, underlined family best, and aligned sub-columns. \\
+\addlinespace[2pt]
+Algorithmic precision & Write prose instructions inside Algorithm 1: ``Encode each trajectory in $\mathcal{B}$, pool its $k$ lowest logits, and compute $\mathcal{L}_{\mathrm{MIL}}$.'' & Write explicit loops with one computation per line, right-aligned comments ($\triangleright$), shaded phase headers, and thin dividers between loss blocks. \\
+\addlinespace[2pt]
+Figure restraint & Use bold text inside plots, chunky wide bars, stretched rectangular heatmap cells, rainbow colormaps, or overlapping line curves. & Use regular serif text, narrow bars, right-aligned square-celled navy heatmaps, multi-panel line plots, and the Table~\ref{tab:palette} palette. \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Examples of table, algorithm, and figure standards.}}
+\label{tab:visual_examples}
+\end{center}
+
+\begin{neutralbox}[Pre-Submission Visual and Content Checklist]
+\begin{itemize}\setlength{\itemsep}{1pt}
+  \item \textbf{Language and naming:} Zero monospace formatting, zero internal codenames or abbreviations, consistent terminology throughout.
+  \item \textbf{Honesty and consistency:} Every claim is empirically backed; all prose numbers and deltas match tables/figures to two decimal places; scope differences are disclosed.
+  \item \textbf{Structure and cadence:} Separated Baselines and Evaluation Metrics; four-beat Results/Analysis paragraphs; implementation details deferred cleanly to the appendix.
+  \item \textbf{Visuals and build QA:} Normal 10pt data tables, regular non-bold text in all figures, neutral gray equation boxes, zero overfull boxes, zero warnings, and every rendered page visually inspected.
+\end{itemize}
+\end{neutralbox}
+
+\newpage
+\section{Gallery}
+The exemplars below demonstrate the target layout and visual standards for algorithms, framed equations, line charts, bar charts, heatmaps, and tables.
+
+\textbf{Algorithm layout.} Shaded phase headers and thin horizontal dividers separate training, distinct loss blocks, and inference; every numbered step is strictly algorithmic with right-aligned comments.
+
+\begin{center}
+\small\renewcommand{\arraystretch}{1.11}
+\begin{tabular}{@{}p{0.96\linewidth}@{}}
+\toprule
+\rowcolor{thmbg}\textbf{\textcolor{secblue}{Algorithm 1: Outcome-Only Agentic MIL}} \\
+\midrule
+\rowcolor{ourbg}\textbf{\textcolor{secblue}{Training}} \emph{(dataset $\mathcal{D}$, pool size $k$, contrast weight $\lambda$, parameters $\theta$)} \\
+\algline{1}\textbf{for} each mini-batch $\mathcal{B} \subset \mathcal{D}$ \textbf{do} \\
+\makebox[1.9em]{}\quad\textcolor{secblue}{\footnotesize\sffamily\bfseries (a) Bottom-$k$ Mean MIL Loss} \\
+\algline{2}\quad \textbf{for} each trajectory $(x,\tau,y) \in \mathcal{B}$ with $\tau=(s_1,\dots,s_T)$ \textbf{do} \\
+\algline{3}\qquad $(h_1,\dots,h_T) \gets \mathrm{Enc}_\theta(x, s_1,\dots,s_T)$ \algcomment{step representations} \\
+\algline{4}\qquad $z = (z_1,\dots,z_T) \gets g_\theta(h_1,\dots,h_T)$ \algcomment{step-validity logits} \\
+\algline{5}\qquad $\Sk(z) \gets \frac{1}{k'}\sum_{j=1}^{k'} z_{(j)},\; k'=\min(k,T)$ \algcomment{bottom-$k$ mean pooling} \\
+\algline{6}\qquad $\ell_{\mathrm{MIL}}(\tau,y) \gets -\bigl[y\log\sigma(\Sk(z)) + (1-y)\log(1-\sigma(\Sk(z)))\bigr]$ \algcomment{trajectory MIL loss} \\
+\algline{7}\quad $\mathcal{L}_{\mathrm{MIL}} \gets \frac{1}{|\mathcal{B}|}\sum_{(x,\tau,y)\in\mathcal{B}} \ell_{\mathrm{MIL}}(\tau,y)$ \algcomment{batch MIL loss} \\
+\noalign{\vskip 2pt}\arrayrulecolor{black!20}\cline{1-1}\arrayrulecolor{black}\noalign{\vskip 2pt}
+\makebox[1.9em]{}\quad\textcolor{secblue}{\footnotesize\sffamily\bfseries (b) Shared-Prefix Sibling Contrast} \\
+\algline{8}\quad $\mathcal{P}_{\mathcal{B}} \gets \bigl\{(\tau^+,\tau^-)\in\mathcal{B}\times\mathcal{B} : x^+=x^-,\; y^+=1,\; y^-=0\bigr\}$ \algcomment{pass/fail pairs sharing input $x$} \\
+\algline{9}\quad \textbf{if} $\mathcal{P}_{\mathcal{B}} \neq \emptyset$ \textbf{then} \\
+\algline{10}\qquad \textbf{for} each sibling pair $(\tau^+,\tau^-) \in \mathcal{P}_{\mathcal{B}}$ \textbf{do} \\
+\algline{11}\quad\qquad $H \gets \min(T^+, T^-)$ \algcomment{shared prefix horizon} \\
+\algline{12}\quad\qquad $\ell_{\mathrm{prefix}}(\tau^+,\tau^-) \gets -\log\sigma\bigl(\Sk(z^+_{1:H}) - \Sk(z^-_{1:H})\bigr)$ \algcomment{prefix Bradley--Terry loss} \\
+\algline{13}\qquad $\mathcal{L}_{\mathrm{prefix}} \gets \frac{1}{|\mathcal{P}_{\mathcal{B}}|}\sum_{(\tau^+,\tau^-)\in\mathcal{P}_{\mathcal{B}}} \ell_{\mathrm{prefix}}(\tau^+,\tau^-)$ \algcomment{batch sibling loss} \\
+\algline{14}\quad \textbf{else} $\mathcal{L}_{\mathrm{prefix}} \gets 0$ \algcomment{no sibling pairs in $\mathcal{B}$} \\
+\noalign{\vskip 2pt}\arrayrulecolor{black!20}\cline{1-1}\arrayrulecolor{black}\noalign{\vskip 2pt}
+\algline{15}\quad $\theta \gets \mathrm{Update}\bigl(\theta,\; \nabla_\theta(\mathcal{L}_{\mathrm{MIL}} + \lambda\,\mathcal{L}_{\mathrm{prefix}})\bigr)$ \algcomment{joint objective} \\
+\midrule
+\rowcolor{ourbg}\textbf{\textcolor{secblue}{Inference}} \emph{(failed trajectory $(x,\tau)$ with $\tau=(s_1,\dots,s_T)$)} \\
+\algline{16}$(h_1,\dots,h_T) \gets \mathrm{Enc}_\theta(x, s_1,\dots,s_T)$ \algcomment{single causal forward pass} \\
+\algline{17}$(z_1,\dots,z_T) \gets g_\theta(h_1,\dots,h_T);\;\; z_0 \gets 0$ \algcomment{step-validity logits} \\
+\algline{18}\textbf{for} $t = 1,\dots,T$ \textbf{do} $r_t \gets z_{t-1} - z_t$ \algcomment{logit drop} \\
+\algline{19}\textbf{return} $\hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t$ \algcomment{or top-$k$ ranking by $r_t$} \\
+\bottomrule
+\end{tabular}
+\captionof{figure}{\textbf{Algorithm exemplar.} Shaded phase headers, light dividers between loss blocks, explicit loops, fixed-width line numbers, and right-aligned comments.}
+\label{fig:gal_algo}
+\end{center}
+
+\textbf{Framed key equation.} Highlight the central training objective or inference rule in a subtle neutral light-gray box (never bright or colorful frames) so a skimming reader spots the core formulation immediately.
+
+\begin{eqbox}
+\textbf{Logit-Drop Attribution Rule.} With $z_0 = 0$, each step $t\in\{1,\dots,T\}$ is scored by its step-to-step logit drop:
+\begin{equation}
+r_t = z_{t-1} - z_t, \qquad \hat{t} = \arg\max_{t\in\{1,\dots,T\}} r_t.
+\label{eq:gal_ldrop}
+\end{equation}
+\end{eqbox}
+
+\textbf{Multi-panel line chart.} Separate compact panels with a shared vertical axis and regular serif typography avoid overlapping clutter while clearly marking ground truth ($t^\star$) and each model's predicted step ($\hat{t}$).
+
+\begin{center}
+\includegraphics[width=0.96\linewidth]{figs/mil_pooling_comparison.pdf}
+\captionof{figure}{\textbf{Line chart exemplar.} Three side-by-side panels comparing MIL pooling regimes on a single failed trajectory ($T{=}21$, $t^\star{=}14$; stars mark each model's predicted step $\hat{t}$).}
+\label{fig:gal_line}
+\end{center}
+
+\newpage
+\noindent
+\begin{minipage}[t]{0.57\linewidth}\vspace{0pt}
+\textbf{Compact right-aligned bar chart.} Pair a focused ablation chart beside its analysis paragraph via top-aligned minipages to save vertical space. Narrow flush bars, regular serif labels, two-decimal values with parenthetical deltas, and open top/right axes make the gain readable at a glance.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.39\linewidth}\vspace{0pt}
+\centering
+\includegraphics[width=\linewidth]{figs/sibling_contrast_ablation.pdf}
+\captionof{figure}{\textbf{Bar chart exemplar.} Narrow flush bars with regular serif two-decimal labels and deltas aligned beside its paragraph.}
+\label{fig:gal_bar}
+\end{minipage}
+
+\vspace{10pt}
+\noindent
+\begin{minipage}[t]{0.57\linewidth}\vspace{0pt}
+\textbf{Compact right-aligned square heatmap.} Float compact matrices beside their paragraph at the same width as bar charts. Flush square cells on a single-hue navy scale (with a visibly tinted floor and no enclosing frame), top-grouped benchmark headers, and contrast-adaptive two-decimal values keep the matrix clear without a redundant colorbar.
+\end{minipage}\hfill
+\begin{minipage}[t]{0.39\linewidth}\vspace{0pt}
+\centering
+\includegraphics[width=\linewidth]{figs/heatmap_exemplar.pdf}
+\captionof{figure}{\textbf{Heatmap exemplar.} Flush frameless square-celled matrix on WW-HC and TE-M1 accuracy (\%) with top-grouped headers and contrast-adaptive values.}
+\label{fig:gal_heatmap}
+\end{minipage}
+
+\newpage
+\textbf{Primary single-metric table.} Normal 10pt text, two-decimal percentages, category sub-headers, light gray highlighting on the proposed method, unmarked quoted rows, dagger-marked reproductions, bold overall best, and underlined family best.
+
+\begin{center}
+\setlength{\tabcolsep}{6pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llccc@{}}
+\toprule
+Method & Backbone & w/ GT & WW-HC ($n{=}58$) & TE-M1 ($n{=}90$) \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Heuristics}} \\
+Uniform Random & --- & No & 5.51 & 5.04 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{LLM Prompting Methods}} \\
+Step-by-Step & GPT-5.6 Luna & Yes & 18.97 & 15.93 \\
+CHIEF & DeepSeek V4 Flash & Yes & 24.14 & 25.19 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Step-Supervised Methods}} \\
+StepFinder (ReCast-2K) & Qwen3-Emb-0.6B & No & 18.97 & 19.26 \\
+ReCast (ReCast-2K) & Qwen3.5-9B & No & 29.89 & \textbf{28.89} \\
+ReCast (ReCast-2K) & Qwen3.5-27B & No & \textbf{33.33} & 27.04 \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods}} \\
+MASPrism & Qwen3-0.6B & No & 5.17 & 7.78 \\
+OAT$^\dagger$ (synthetic-trajectories) & Qwen3.5-27B & No & 8.62 & 8.89 \\
+SOAP$^\dagger$ (synthetic-trajectories) & Qwen3.5-9B & No & 25.86 & 20.00 \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \textbf{No} & \underline{29.31} & \underline{23.89} \\
+\bottomrule
+\end{tabular}
+\captionof{table}{\textbf{Primary table exemplar (excerpt, Top-1 accuracy in \%).} Unmarked rows are quoted; $^\dagger$reproduced on synthetic-trajectories. Bold marks overall best; \underline{underline} marks best zero-step-label method.}
+\label{tab:gal_main}
+\end{center}
+
+\vspace{6pt}
+\textbf{Multi-metric ranking table.} Dedicated aligned sub-columns grouped under benchmark headers replace cramped slash-separated cells while keeping two-decimal percentages and consistent bold/underline conventions.
+
+\begin{center}
+\setlength{\tabcolsep}{5.2pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llcccccc@{}}
+\toprule
+Method & Backbone & \multicolumn{3}{c}{WW-HC ($n{=}58$)} & \multicolumn{3}{c}{TE-M1 ($n{=}90$)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}
+ &  & Top-1 & Top-3 & Top-5 & Top-1 & Top-3 & Top-5 \\
+\midrule
+Uniform Random & --- & 5.51 & 16.53 & 25.37 & 5.04 & 15.11 & 25.19 \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Step-Supervised Methods}} \\
+StepFinder (ReCast-2K) & Qwen3-Emb-0.6B & 18.97 & 33.33 & 44.25 & 19.26 & 35.93 & 43.70 \\
+ReCast (ReCast-2K) & Qwen3.5-9B & 29.89 & 44.83 & 52.87 & \textbf{28.89} & 43.70 & \textbf{54.81} \\
+ReCast (ReCast-2K) & Qwen3.5-27B & \textbf{33.33} & 45.98 & \textbf{57.47} & 27.04 & \textbf{46.67} & 52.96 \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods}} \\
+OAT (ReCast-2K) & Qwen3.5-27B & 5.17 & 17.82 & 29.31 & 17.41 & 30.37 & \underline{45.93} \\
+SOAP$^\dagger$ (synthetic-trajectories) & Qwen3.5-9B & 25.86 & 36.21 & 41.38 & 20.00 & 33.33 & 40.00 \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \underline{29.31} & \underline{\textbf{48.28}} & \underline{56.90} & \underline{23.89} & \underline{33.89} & 44.44 \\
+\bottomrule
+\end{tabular}
+\captionof{table}{\textbf{Multi-metric table exemplar (excerpt, accuracy in \%).} Aligned Top-1, Top-3, and Top-5 sub-columns with bold overall best and \underline{underlined} zero-step-label best.}
+\label{tab:gal_topk}
+\end{center}
+
+\end{document}

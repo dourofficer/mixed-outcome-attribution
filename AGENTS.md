@@ -7,7 +7,7 @@ Rules for agents working on this research project on **step-level failure attrib
 1. `docs/STATE.md`: active campaigns, live runs, what waits on [RESEARCHER], the next step.
 2. `docs/decisions/index.md`: the decision graph. Never propose a line that a node has already closed.
 
-`docs/ideas/` holds free-form ideas, none of them agreed. `notes/` is [RESEARCHER]'s own writing (`proposals/`, `reports/`, `background/`; layout in `notes/README.md`): read or write it only when asked explicitly. `papers/` holds reference papers: read one only when asked explicitly.
+`docs/ideas/` holds free-form ideas, none of them agreed. `notes/` is [RESEARCHER]'s own writing (`proposals/`, `reports/`, `background/`, `writing_guide/`; layout in `notes/README.md`): read or write it only when asked explicitly, and when drafting any technical report, follow `notes/writing_guide/writing_guide.tex`. `papers/` holds reference papers: read one only when asked explicitly.
 
 ## The loop
 
