@@ -16,8 +16,8 @@ Files in this skill:
 ## Built-in takeover safeguards
 
 1. **`UNLIMITED` walltime + `max(5d, last active job)` soft rotation:** After `rotate_after_days` (default `5` days; configurable via `--rotate-after-days`, `0` disables), the controller stops pulling new `queue/` items (leaving them for the standby), waits for all currently running experiments to finish, and hands over cleanly.
-2. **Queue-aware rotation gate:** Right before voluntary soft-rotation exits, the controller checks `squeue -p <partitions> -t PENDING`; if another user has an eligible (`Resources`/`Priority`) pending job with `JobID < our_standby_id`, soft-rotation is postponed (retried hourly) instead of handing GPUs to an older pending job.
-3. **Pre-exit standby confirmation + periodic health check:** Every 30 minutes the controller verifies the standby is live (re-chaining if lost), and refuses to exit for rotation unless a live `PENDING` standby is confirmed right before exit.
+2. **GPU-count-aware queue rotation gate:** Right before voluntary soft-rotation exits, the controller checks `squeue -p <partitions> -t PENDING` plus idle GPUs on the current node (`scontrol show node`); it only postpones soft-rotation (retried hourly) if another user has an eligible (`Resources`/`Priority`) pending job with `JobID < our_standby_id` whose GPU request can actually fit into `idle_on_node + freeing_gpus`.
+3. **Depth-2 `afterany` standby chaining + periodic health check:** Sessions default to `--standby-depth 2` (`active -> J2 -> J3`), locking in earlier FIFO JobIDs ahead of future requesters; when `J2` takes over, it adopts `J3` cleanly without duplicating and chains `J4` behind `J3`. Every 30 minutes the controller verifies the chain is live (re-chaining if lost), refuses to exit for rotation unless a live `PENDING` standby is confirmed right before exit, and cancels standbys tail-first on `stop`.
 4. **Startup quota grace window (30s):** On startup, quota checks retry over 30s before aborting (and run before promoting `jobs.json`), preventing false aborts during brief 1–2s `J1 -> J2` Slurm teardown lag.
 
 ## Prerequisites
@@ -35,8 +35,8 @@ Quota is resolved in order: `--max-quota N` > `GPU_QUOTA` env var > `~/.cache/gp
 
 ```bash
 python3 .agents/skills/gpu-pool/scripts/gpu_pool.py config --max-gpus 8
-# Optional: customize default walltime or soft-rotation interval (defaults: UNLIMITED, 5 days)
-python3 .agents/skills/gpu-pool/scripts/gpu_pool.py config --default-time UNLIMITED --rotate-after-days 5
+# Optional: customize default walltime, soft-rotation interval, or standby chain depth (defaults: UNLIMITED, 5 days, depth 2)
+python3 .agents/skills/gpu-pool/scripts/gpu_pool.py config --default-time UNLIMITED --rotate-after-days 5 --standby-depth 2
 ```
 
 ## 2. Start (or reuse) one or more named sessions
@@ -90,6 +90,9 @@ python3 .agents/skills/gpu-pool/scripts/gpu_pool.py logs node07 --controller --t
 python3 .agents/skills/gpu-pool/scripts/gpu_pool.py fallback node06 --script /abs/path/to/custom.sh --cwd /abs/cwd
 python3 .agents/skills/gpu-pool/scripts/gpu_pool.py fallback node06 --clear
 python3 .agents/skills/gpu-pool/scripts/gpu_pool.py fallback node06   # restore built-in PyTorch
+
+# Top up an existing session's standby chain to depth 2 (and stage updated scripts for upcoming standbys)
+python3 .agents/skills/gpu-pool/scripts/gpu_pool.py chain node06 --depth 2
 
 # Rotate gracefully to standby on your own terms (finishes active runs, leaves queue/ for standby)
 python3 .agents/skills/gpu-pool/scripts/gpu_pool.py stop node06 --rotate

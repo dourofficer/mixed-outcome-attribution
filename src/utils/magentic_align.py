@@ -25,11 +25,11 @@ import numpy as np
 
 
 HARNESS_FOOTER_RE = re.compile(
-    r"(?:\n|^)\s*(?:SCENARIO\.PY\s+COMPLETE|SCENARIO\.PY\s+RUNTIME:|RUN\.SH\s+COMPLETE)[^\n]*!#!#[^\n]*",
+    r"(?m)^[ \t]*(?:SCENARIO\.PY\s+COMPLETE|SCENARIO\.PY\s+RUNTIME:|RUN\.SH\s+COMPLETE)[^\n]*!#!#[^\n]*",
     re.IGNORECASE,
 )
 PYTHON_WARN_RE = re.compile(
-    r"(?:\n|^)\s*/usr/local/lib/python[^\n]*autogen_magentic_one[^\n]*UserWarning:[^\n]*(?:\n\s*response\s*=\s*await[^\n]*)?",
+    r"(?m)^[ \t]*/usr/local/lib/python[^\n]*autogen_magentic_one[^\n]*UserWarning:[^\n]*(?:\n[ \t]*response\s*=\s*await[^\n]*)?",
     re.IGNORECASE,
 )
 
@@ -61,11 +61,17 @@ def canonical_m1_role(agent: str) -> str:
 
 
 def strip_harness_footers(text: str) -> str:
-    return HARNESS_FOOTER_RE.sub("", str(text or "")).strip()
+    s = str(text or "")
+    if "!#!#" not in s:
+        return s.strip()
+    return HARNESS_FOOTER_RE.sub("", s).strip()
 
 
 def strip_python_warnings(text: str) -> str:
-    return PYTHON_WARN_RE.sub("", str(text or "")).strip()
+    s = str(text or "")
+    if "UserWarning:" not in s:
+        return s.strip()
+    return PYTHON_WARN_RE.sub("", s).strip()
 
 
 def normalize_wwhc_ws_l3(role: str, text: str) -> str:

@@ -1,0 +1,44 @@
+setup:
+  dataset:
+    - trajectories_v31_m1_rc1_v1
+    - trajectories_v31_captain_rc1_v1
+    - trajectories_v3_m1_v1
+    - trajectories_v3_captain_v2
+    - trajectories_v31_captain_raw_noncode_v1
+    - agentic_eval_benchmarks_v2
+  model: qwen35_9b_lora_longctx_v2
+  metric: agentic_topk_hit_v1
+
+params:
+  prepared_dir: assets/experiments/c010_agentic_mil_full/p1e_scaled_clean_p1_push/prepared_4k_v23
+  render_cache_dir: assets/experiments/c010_agentic_mil_full/p1e_scaled_clean_p1_push/prepared_4k
+  synthetic_repo_root: ../multi-step-synthetic
+  corpus_dirs_by_system:
+    m1:
+      - ../multi-step-synthetic/trajectories-v3.1-m1-rc1
+      - ../multi-step-synthetic/trajectories-v3-m1
+    captain:
+      - ../multi-step-synthetic/trajectories-v3.1-captain-rc1
+      - ../multi-step-synthetic/trajectories-v3-captain
+  exclude_sources:
+    - tablebench
+    - da_code
+    - math
+    - mbpp_plus
+  train_source_max_traces:
+    bigcodebench: 200
+  train_source_fallback_max_traces:
+    bigcodebench: 320
+  val_source_max_traces:
+    bigcodebench: 24
+  target_total: 4000
+  val_target_total: 440
+  mixed_cap_per_class_per_task: 6
+  mixed_cap_by_system:
+    m1: 8
+    captain: 6
+  nonmixed_cap_per_task: 2
+  val_cap_per_class_per_task: 3
+  prepare_seed: 20261229
+  batch_pair_seed: 101
+  cpu_workers: 4

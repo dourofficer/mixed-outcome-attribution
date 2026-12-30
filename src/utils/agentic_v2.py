@@ -172,6 +172,31 @@ def split_action_and_tool_output(agent: str, content: str) -> ActionToolSplit:
                 )
         return ActionToolSplit(n, n, False, "pure_action")
 
+    # 4b. Inline [ComputerTerminal]: (TE-M1 / te_m1_view_v24, incl. Orchestrator ledger + terminal stdout)
+    for ct_delim in ("\n\n[ComputerTerminal]:", "\n[ComputerTerminal]:"):
+        ct_idx = text.find(ct_delim)
+        if ct_idx > 0:
+            status_end = _end_of_first_line(text, ct_idx + len(ct_delim), max_extra_chars=240)
+            return ActionToolSplit(
+                action_char_end=ct_idx,
+                action_plus_status_char_end=max(ct_idx, status_end),
+                has_tool_output=True,
+                tool_output_kind="merged_computer_terminal",
+            )
+
+    # 4c. Merged CaptainAgent Expert step with inline [Computer_terminal]: execution block
+    if "orchestrator" not in low_ag:
+        for ct_delim in ("\n\n[Computer_terminal]:", "\n[Computer_terminal]:"):
+            ct_idx = text.find(ct_delim)
+            if ct_idx > 0:
+                status_end = _end_of_first_line(text, ct_idx + len(ct_delim), max_extra_chars=240)
+                return ActionToolSplit(
+                    action_char_end=ct_idx,
+                    action_plus_status_char_end=max(ct_idx, status_end),
+                    has_tool_output=True,
+                    tool_output_kind="merged_computer_terminal",
+                )
+
     # 5. Pure reasoning / delegation / code-generation steps (Orchestrator, Coder, Assistant, user)
     return ActionToolSplit(n, n, False, "pure_action")
 

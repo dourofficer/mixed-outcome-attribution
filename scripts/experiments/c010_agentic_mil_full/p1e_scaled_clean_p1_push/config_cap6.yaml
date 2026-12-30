@@ -1,0 +1,76 @@
+setup:
+  dataset:
+    - trajectories_v3_m1_v1
+    - trajectories_v3_captain_v2
+    - agentic_eval_benchmarks_v2
+  model: qwen35_9b_lora_longctx_v2
+  metric: agentic_topk_hit_v1
+
+params:
+  prepared_dir: assets/experiments/c010_agentic_mil_full/p1e_scaled_clean_p1_push/prepared_cap6
+  synthetic_repo_root: ../multi-step-synthetic
+  corpus_dirs_by_system:
+    m1:
+      - ../multi-step-synthetic/trajectories-v3.1-m1-rc1
+      - ../multi-step-synthetic/trajectories-v3-m1
+    captain:
+      - ../multi-step-synthetic/trajectories-v3.1-captain-rc1
+      - ../multi-step-synthetic/trajectories-v3-captain
+  frozen_val_dir: assets/experiments/c010_agentic_mil_full/p1c_warm_pooling_diag/prepared
+  exclude_sources:
+    - tablebench
+    - da_code
+  cap_per_class_per_task: 6
+  prepare_seed: 20261229
+  cpu_workers: 4
+  train_seed: 101
+  num_epochs: 3
+  num_epochs_by_system:
+    m1: 3
+    captain: 4
+  eval_every_half_epoch: true
+  batch_size: 16
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  weight_decay: 0.05
+  init_head_bias: 0.0
+  pass_var_weight: 0.0
+  logit_l2_weight: 0.0
+  interior_trim_steps: 2
+  interior_weight: 0.65
+  max_tail_trim: 3
+  max_tail_frac: 0.25
+  botk_k: 3
+  botk_blend: 0.50
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  c005_warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  pack_token_budget: 10240
+  eval_token_budget: 32768
+  pack_mode: varlen
+  adaptive_grad_ckpt: true
+  use_fast_lora: true
+  compile_hotspots: true
+  ddp_backend: gloo
+  arms:
+    m1_v22_s3574_dual_notail_botk3:
+      system_key: m1
+      dataset_kind: hybrid_75_25
+      objective: dual_notail_botk3
+      botk_k: 3
+    m1_v22_s3574_dual_notail_botk3_sm10:
+      system_key: m1
+      dataset_kind: hybrid_75_25
+      objective: dual_notail_botk3_sm10
+      botk_k: 3
+      kappa: 1.0
+    cap_v22_s4738_dual_notail_sm05:
+      system_key: captain
+      dataset_kind: hybrid_75_25
+      objective: dual_notail_sm05
+      kappa: 0.5
+    cap_v22_s4738_dual_notail_sm10:
+      system_key: captain
+      dataset_kind: hybrid_75_25
+      objective: dual_notail_sm10
+      kappa: 1.0

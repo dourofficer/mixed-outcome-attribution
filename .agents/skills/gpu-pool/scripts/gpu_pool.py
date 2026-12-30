@@ -24,7 +24,8 @@ import uuid
 BASE_DEFAULT = Path(os.environ.get('GPU_POOL_DIR', str(Path.home() / '.cache' / 'gpu-pool')))
 DEFAULT_TIME = 'UNLIMITED'
 DEFAULT_ROTATE_DAYS = 5.0
-DEFAULT_QUOTA_GRACE_SEC = 30.0
+DEFAULT_STANDBY_DEPTH = 2
+DEFAULT_QUOTA_GRACE_SEC = 60.0
 DEFAULT_STANDBY_CHECK_SEC = 1800.0
 DEFAULT_ROTATE_RETRY_SEC = 3600.0
 NON_COMPETING_REASONS = (
@@ -47,9 +48,23 @@ def read_json(path, default=None):
 def atomic_write_json(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.parent / f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp'
-    tmp.write_text(json.dumps(data, indent=2) + '\n')
-    os.replace(tmp, path)
+    payload = json.dumps(data, indent=2) + '\n'
+    last_exc = None
+    for attempt in range(3):
+        tmp = path.parent / f'.{path.name}.{uuid.uuid4().hex[:8]}.tmp'
+        try:
+            tmp.write_text(payload)
+            os.replace(tmp, path)
+            return
+        except OSError as exc:
+            last_exc = exc
+            try:
+                tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if attempt < 2:
+                time.sleep(0.5 * (attempt + 1))
+    raise last_exc
 
 
 def get_base_dir(arg=None):
@@ -188,28 +203,52 @@ def check_quota_with_grace(user, max_q, grace_sec=DEFAULT_QUOTA_GRACE_SEC, inter
         time.sleep(min(float(interval), rem))
 
 
-def find_competing_older_pending(partitions, user, standby_job_id):
-    """Return list of other users' eligible PENDING jobs on partitions with JobID < standby_job_id, or None if unavailable."""
+def node_idle_gpus(node):
+    """Return count of currently idle GPUs on a specific Slurm node, or None if unavailable."""
+    if not node:
+        return None
+    out = slurm_out(['scontrol', 'show', 'node', '-o', str(node)])
+    if not out:
+        return None
+    fields = dict(re.findall(r'(\w+)=(\S*)', out))
+    cfg = parse_gpu_count(fields.get('CfgTRES') or fields.get('Gres'))
+    if cfg <= 0:
+        return None
+    alloc = parse_gpu_count(fields.get('AllocTRES'))
+    return max(0, cfg - alloc)
+
+
+def find_competing_older_pending(partitions, user, standby_job_id, freeing_gpus=None, node=None):
+    """Return other users' eligible PENDING jobs on partitions with JobID < standby_job_id that could fit on release."""
     if not partitions or not standby_job_id or not str(standby_job_id).isdigit():
         return None
-    out = slurm_out(['squeue', '-p', str(partitions), '-t', 'PENDING', '-h', '-o', '%i|%u|%R'])
+    out = slurm_out(['squeue', '-p', str(partitions), '-t', 'PENDING', '-h', '-o', '%i|%u|%R|%b'])
     if out is None:
         return None
+    max_fit = None
+    if freeing_gpus is not None and int(freeing_gpus) > 0 and node:
+        idle = node_idle_gpus(node)
+        if idle is not None:
+            max_fit = idle + int(freeing_gpus)
     sb_num = int(standby_job_id)
     competing = []
     for line in out.splitlines():
         if not line.strip() or '|' not in line:
             continue
-        parts = line.split('|', 2)
+        parts = line.split('|', 3)
         if len(parts) < 3:
             continue
         jid, u, reason = parts[0].strip(), parts[1].strip(), parts[2].strip()
+        tres = parts[3].strip() if len(parts) > 3 else ''
         if u == user or not jid.isdigit() or int(jid) >= sb_num:
             continue
         clean_reason = reason.strip('() ')
         if any(clean_reason.startswith(prefix) for prefix in NON_COMPETING_REASONS):
             continue
-        competing.append({'job_id': jid, 'user': u, 'reason': reason})
+        req_gpus = parse_gpu_count(tres)
+        if max_fit is not None and req_gpus > 0 and req_gpus > max_fit:
+            continue
+        competing.append({'job_id': jid, 'user': u, 'reason': reason, 'gpus': req_gpus})
     competing.sort(key=lambda r: int(r['job_id']))
     return competing
 
@@ -220,12 +259,46 @@ def cancel_job(job_id):
     return sp.run(['scancel', str(job_id)], stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=20).returncode == 0
 
 
+def cancel_session_jobs(other_dir, for_name):
+    """Mark a yielded session draining and cancel its live standbys tail-first before its active job."""
+    other_dir = Path(other_dir)
+    ojobs = read_json(other_dir / 'jobs.json') or {}
+    chain = get_standby_chain(ojobs)
+    active = ojobs.get('active_job_id')
+    candidates = list(reversed(chain)) + ([str(active)] if active and str(active) not in chain else [])
+    live_targets = [jid for jid in candidates if is_live(get_job_info(jid)) is not False]
+    if not live_targets:
+        return []
+    try:
+        (other_dir / '.drain').write_text(f'yielded_to:{for_name} {now_iso()}\n')
+    except OSError:
+        pass
+    cancelled = []
+    for ojid in live_targets:
+        print(f'[{now_iso()}] Yielding session {other_dir.name} job {ojid} for {for_name}', file=sys.stderr)
+        if cancel_job(ojid):
+            cancelled.append(ojid)
+    if chain:
+        try:
+            with (other_dir / '.jobs.lock').open('a') as olock:
+                fcntl.flock(olock, fcntl.LOCK_EX)
+                cur_ojobs = read_json(other_dir / 'jobs.json') or {}
+                set_standby_chain(cur_ojobs, [])
+                cur_ojobs['updated_at'] = now_iso()
+                atomic_write_json(other_dir / 'jobs.json', cur_ojobs)
+        except OSError:
+            pass
+    return cancelled
+
+
 def snapshot_scripts(sdir):
     src_dir = Path(__file__).resolve().parent
     for src, dst in (('gpu_pool.py', 'runner.py'), ('runner.sbatch', 'runner.sbatch'), ('fallback_train.py', 'fallback_train.py')):
         p_src, p_dst = src_dir / src, Path(sdir) / dst
-        if p_src.is_file() and p_src.resolve() != p_dst.resolve():
-            shutil.copy2(p_src, p_dst)
+        if p_src.is_file() and (not p_dst.exists() or p_src.resolve() != p_dst.resolve()):
+            tmp = Path(sdir) / f'.{dst}.{uuid.uuid4().hex[:8]}.tmp'
+            shutil.copy2(p_src, tmp)
+            os.replace(tmp, p_dst)
 
 
 def build_sbatch_cmd(spec, sdir, after_job=None):
@@ -253,7 +326,28 @@ def submit_sbatch(spec, sdir, base_dir, after_job=None):
     return out.strip().split(';')[0], cmd
 
 
-def ensure_standby(sdir, base_dir, force=False):
+def get_standby_chain(jobs):
+    active_id = str((jobs or {}).get('active_job_id') or '')
+    raw = (jobs or {}).get('standby_chain')
+    if not isinstance(raw, list):
+        sb = (jobs or {}).get('standby_job_id')
+        raw = [sb] if sb else []
+    out = []
+    for jid in raw:
+        s = str(jid).strip() if jid else ''
+        if s and s != active_id and s not in out:
+            out.append(s)
+    return out
+
+
+def set_standby_chain(jobs, chain):
+    clean = [str(x) for x in chain if x]
+    jobs['standby_chain'] = clean
+    jobs['standby_job_id'] = clean[0] if clean else None
+    return jobs
+
+
+def ensure_standby(sdir, base_dir, force=False, depth=None):
     sdir = Path(sdir).resolve()
     with (sdir / '.jobs.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -263,22 +357,68 @@ def ensure_standby(sdir, base_dir, force=False):
         active_id = jobs.get('active_job_id') or os.environ.get('SLURM_JOB_ID')
         if not active_id or (not spec.get('standby_enabled', True) and not force):
             return {'action': 'skipped', 'reason': 'disabled_or_no_active'}
-        sb_id = jobs.get('standby_job_id')
-        if sb_id and str(sb_id) != str(active_id):
-            live = is_live(get_job_info(sb_id))
-            if live is True:
-                return {'action': 'reused', 'job_id': str(sb_id), 'after_job': str(active_id)}
+        target_depth = int(depth) if depth is not None else int(spec.get('standby_depth') or 1)
+        if force and target_depth < 1:
+            target_depth = 1
+        if target_depth < 1:
+            return {'action': 'skipped', 'reason': 'depth_zero'}
+
+        existing = get_standby_chain(jobs)
+        live_chain = []
+        for jid in existing:
+            live = is_live(get_job_info(jid))
             if live is None:
                 return {'action': 'skipped', 'reason': 'slurm_unavailable'}
+            if live is True:
+                live_chain.append(jid)
+
+        if len(live_chain) >= target_depth:
+            if jobs.get('standby_chain') != live_chain or jobs.get('standby_job_id') != live_chain[0]:
+                jobs['active_job_id'] = str(active_id)
+                set_standby_chain(jobs, live_chain)
+                jobs['updated_at'] = now_iso()
+                atomic_write_json(sdir / 'jobs.json', jobs)
+            return {'action': 'reused', 'job_id': live_chain[0], 'standby_chain': live_chain, 'after_job': str(active_id)}
+
         if not shutil.which('sbatch'):
-            return {'action': 'skipped', 'reason': 'sbatch_unavailable'}
-        try:
-            new_sb, _ = submit_sbatch(spec, sdir, base_dir, after_job=active_id)
-        except (OSError, sp.SubprocessError) as exc:
-            return {'action': 'error', 'reason': (getattr(exc, 'stderr', None) or str(exc)).strip()}
-        jobs.update({'active_job_id': str(active_id), 'standby_job_id': str(new_sb), 'updated_at': now_iso()})
+            if live_chain != existing:
+                jobs['active_job_id'] = str(active_id)
+                set_standby_chain(jobs, live_chain)
+                jobs['updated_at'] = now_iso()
+                atomic_write_json(sdir / 'jobs.json', jobs)
+            return {'action': 'skipped', 'reason': 'sbatch_unavailable', 'standby_chain': live_chain}
+
+        created = []
+        while len(live_chain) < target_depth:
+            after_id = live_chain[-1] if live_chain else str(active_id)
+            try:
+                new_sb, _ = submit_sbatch(spec, sdir, base_dir, after_job=after_id)
+            except (OSError, sp.SubprocessError) as exc:
+                if created or live_chain != existing:
+                    jobs['active_job_id'] = str(active_id)
+                    set_standby_chain(jobs, live_chain)
+                    jobs['updated_at'] = now_iso()
+                    atomic_write_json(sdir / 'jobs.json', jobs)
+                return {
+                    'action': 'error',
+                    'reason': (getattr(exc, 'stderr', None) or str(exc)).strip(),
+                    'standby_chain': live_chain,
+                    'created': created,
+                }
+            live_chain.append(str(new_sb))
+            created.append(str(new_sb))
+
+        jobs['active_job_id'] = str(active_id)
+        set_standby_chain(jobs, live_chain)
+        jobs['updated_at'] = now_iso()
         atomic_write_json(sdir / 'jobs.json', jobs)
-        return {'action': 'created', 'job_id': str(new_sb), 'after_job': str(active_id)}
+        return {
+            'action': 'created',
+            'job_id': live_chain[0],
+            'created': created,
+            'standby_chain': live_chain,
+            'after_job': str(active_id),
+        }
 
 
 def terminate_pg(proc, grace=15.0):
@@ -354,8 +494,34 @@ def cmd_run(args):
     rotate_after_sec = rotate_days * 86400.0 if rotate_days > 0 else 0.0
     started_mono = time.monotonic()
 
+    my_name = spec.get('name') or sdir.name
+    sess_root = base_dir / 'sessions'
+
+    # 1. Unconditional yield_to: cancel any session that explicitly yields to this session (standbys tail-first, then active).
+    if sess_root.is_dir():
+        for other_dir in sorted(sess_root.iterdir()):
+            if other_dir == sdir or not other_dir.is_dir():
+                continue
+            ospec = read_json(other_dir / 'spec.json') or {}
+            yto = ospec.get('yield_to') or []
+            if isinstance(yto, str):
+                yto = [yto]
+            if my_name in yto:
+                cancel_session_jobs(other_dir, my_name)
+
     # Check quota WITH grace window BEFORE promoting jobs.json so a brief J1->J2 teardown lag never falsely aborts or corrupts state.
     if not args.skip_quota_check and max_q is not None:
+        # 2. Quota-based yield: if over quota and another lower-priority session opted into yield_on_quota, cancel it.
+        cur_now = running_gpus(user)
+        if cur_now is not None and cur_now > max_q and not spec.get('yield_on_quota'):
+            if sess_root.is_dir():
+                for other_dir in sorted(sess_root.iterdir()):
+                    if other_dir == sdir or not other_dir.is_dir():
+                        continue
+                    ospec = read_json(other_dir / 'spec.json') or {}
+                    if not ospec.get('yield_on_quota'):
+                        continue
+                    cancel_session_jobs(other_dir, my_name)
         ok, cur = check_quota_with_grace(user, max_q, grace_sec=args.quota_grace, interval=min(5.0, max(0.05, args.quota_grace / 6.0)))
         if not ok:
             state = {
@@ -370,14 +536,17 @@ def cmd_run(args):
             run_lock.close()
             return 2
 
-    # Standby takeover: promote active_job_id and clear stale .drain/.rotate markers from predecessor.
+    # Standby takeover: promote active_job_id, advance standby_chain, and clear stale .drain/.rotate markers.
     with (sdir / '.jobs.lock').open('a') as jlock:
         fcntl.flock(jlock, fcntl.LOCK_EX)
         jobs = read_json(sdir / 'jobs.json') or {}
         if job_id and str(jobs.get('active_job_id')) != str(job_id):
-            if str(jobs.get('standby_job_id')) == str(job_id):
-                jobs['standby_job_id'] = None
-            jobs.update({'active_job_id': str(job_id), 'updated_at': now_iso()})
+            chain = get_standby_chain(jobs)
+            if str(job_id) in chain:
+                chain = chain[chain.index(str(job_id)) + 1:]
+            jobs['active_job_id'] = str(job_id)
+            set_standby_chain(jobs, chain)
+            jobs['updated_at'] = now_iso()
             atomic_write_json(sdir / 'jobs.json', jobs)
             (sdir / '.drain').unlink(missing_ok=True)
             (sdir / '.rotate').unlink(missing_ok=True)
@@ -415,11 +584,17 @@ def cmd_run(args):
 
     def finish_item(item, interrupted=False):
         rc = item['proc'].wait()
-        item['log_fh'].close()
+        try:
+            item['log_fh'].close()
+        except OSError:
+            pass
         st = 'done' if rc == 0 else ('interrupted' if interrupted else 'failed')
         item['rec'].update({'status': st, 'exit_code': rc, 'finished_at': now_iso(),
                             'duration_sec': round(time.time() - item['t0'], 2)})
-        atomic_write_json(item['rdir'] / 'result.json', item['rec'])
+        try:
+            atomic_write_json(item['rdir'] / 'result.json', item['rec'])
+        except OSError as exc:
+            print(f'[{now_iso()}] WARN: finish_item write failed: {exc}', file=sys.stderr)
         state['completed' if st == 'done' else 'failed'] += 1
 
     def sync_state(label):
@@ -431,135 +606,148 @@ def cmd_run(args):
             'elapsed_hours': round((time.monotonic() - started_mono) / 3600.0, 2),
             'last_heartbeat': now_iso(),
         })
-        atomic_write_json(sdir / 'state.json', state)
+        try:
+            atomic_write_json(sdir / 'state.json', state)
+        except OSError as exc:
+            print(f'[{now_iso()}] WARN: sync_state transient OSError (continuing): {exc}', file=sys.stderr)
 
     exit_code = 0
     try:
         while sig_box['sig'] is None:
-            now_mono = time.monotonic()
-            for iid in [k for k, v in active.items() if v['proc'].poll() is not None]:
-                finish_item(active.pop(iid))
+            try:
+                now_mono = time.monotonic()
+                for iid in [k for k, v in active.items() if v['proc'].poll() is not None]:
+                    finish_item(active.pop(iid))
 
-            draining = (sdir / '.drain').exists()
-            manual_rotate = (sdir / '.rotate').exists()
-            soft_due = (
-                rotate_after_sec > 0
-                and (now_mono - started_mono) >= rotate_after_sec
-                and now_mono >= rotate_postponed_until
-            )
-            want_rotate = (manual_rotate or soft_due) and not draining
+                draining = (sdir / '.drain').exists()
+                manual_rotate = (sdir / '.rotate').exists()
+                soft_due = (
+                    rotate_after_sec > 0
+                    and (now_mono - started_mono) >= rotate_after_sec
+                    and now_mono >= rotate_postponed_until
+                )
+                want_rotate = (manual_rotate or soft_due) and not draining
 
-            # Periodic standby health check so a lost/expired standby is restored early.
-            if (
-                spec.get('standby_enabled', True)
-                and not args.skip_standby_chain
-                and not draining
-                and float(args.standby_check_interval) > 0
-                and now_mono >= next_sb_check
-            ):
-                sb_chk = ensure_standby(sdir, base_dir)
-                if sb_chk.get('action') == 'error':
-                    state['warning'] = f'Auto-standby failed: {sb_chk.get("reason")}'
-                elif sb_chk.get('action') in ('created', 'reused') and (state.get('warning') or '').startswith('Auto-standby failed'):
-                    state['warning'] = None
-                next_sb_check = now_mono + float(args.standby_check_interval)
+                # Periodic standby health check so a lost/expired standby is restored early.
+                if (
+                    spec.get('standby_enabled', True)
+                    and not args.skip_standby_chain
+                    and not draining
+                    and float(args.standby_check_interval) > 0
+                    and now_mono >= next_sb_check
+                ):
+                    sb_chk = ensure_standby(sdir, base_dir)
+                    if sb_chk.get('action') == 'error':
+                        state['warning'] = f'Auto-standby failed: {sb_chk.get("reason")}'
+                    elif sb_chk.get('action') in ('created', 'reused') and (state.get('warning') or '').startswith('Auto-standby failed'):
+                        state['warning'] = None
+                    next_sb_check = now_mono + float(args.standby_check_interval)
 
-            # FIFO K <= N slot packing: preempt ONLY the K fallback GPUs needed.
-            # Stop pulling NEW queue items during rotation so they stay in queue/ for the standby.
-            while sig_box['sig'] is None and not want_rotate:
-                qfiles = sorted(p for p in (sdir / 'queue').glob('*.json') if not p.name.startswith('.'))
-                if not qfiles or (qspec := read_json(qfiles[0])) is None:
-                    break
-                need = max(1, min(int(qspec.get('gpus') or len(all_gpus)), len(all_gpus)))
-                avail = free_gpus()
-                if len(avail) < need:
-                    break
-                gpus = avail[:need]
-                for g in gpus:
-                    stop_fb(g)
-                iid, rdir = qfiles[0].stem, sdir / 'runs' / qfiles[0].stem
-                rdir.mkdir(parents=True, exist_ok=True)
-                os.replace(qfiles[0], rdir / 'spec.json')
-                port = next_port()
-                env = dict(os.environ, CUDA_VISIBLE_DEVICES=','.join(gpus), NUM_GPUS=str(len(gpus)),
-                           MASTER_PORT=str(port), GPU_POOL_SESSION_DIR=str(sdir), GPU_POOL_ITEM_ID=iid)
-                env.setdefault('UV_NO_SYNC', '1')
-                env.update({str(k): str(v) for k, v in (qspec.get('env') or {}).items()})
-                lfh = (rdir / 'output.log').open('wb')
-                proc = sp.Popen(['bash', qspec['script']], cwd=qspec['cwd'], env=env,
-                                stdin=sp.DEVNULL, stdout=lfh, stderr=sp.STDOUT, start_new_session=True)
-                rec = {'item_id': iid, 'label': qspec.get('label') or Path(qspec['script']).name,
-                       'script': qspec['script'], 'gpus': gpus, 'master_port': port, 'pid': proc.pid,
-                       'status': 'running', 'started_at': now_iso(), 'log_path': str(rdir / 'output.log')}
-                atomic_write_json(rdir / 'result.json', rec)
-                active[iid] = {'proc': proc, 'log_fh': lfh, 'gpus': gpus, 't0': time.time(), 'rdir': rdir, 'rec': rec}
+                # FIFO K <= N slot packing: preempt ONLY the K fallback GPUs needed.
+                # Stop pulling NEW queue items during rotation so they stay in queue/ for the standby.
+                while sig_box['sig'] is None and not want_rotate:
+                    qfiles = sorted(p for p in (sdir / 'queue').glob('*.json') if not p.name.startswith('.'))
+                    if not qfiles or (qspec := read_json(qfiles[0])) is None:
+                        break
+                    need = max(1, min(int(qspec.get('gpus') or len(all_gpus)), len(all_gpus)))
+                    avail = free_gpus()
+                    if len(avail) < need:
+                        break
+                    gpus = avail[:need]
+                    for g in gpus:
+                        stop_fb(g)
+                    iid, rdir = qfiles[0].stem, sdir / 'runs' / qfiles[0].stem
+                    rdir.mkdir(parents=True, exist_ok=True)
+                    os.replace(qfiles[0], rdir / 'spec.json')
+                    port = next_port()
+                    env = dict(os.environ, CUDA_VISIBLE_DEVICES=','.join(gpus), NUM_GPUS=str(len(gpus)),
+                               MASTER_PORT=str(port), GPU_POOL_SESSION_DIR=str(sdir), GPU_POOL_ITEM_ID=iid)
+                    env.setdefault('UV_NO_SYNC', '1')
+                    env.update({str(k): str(v) for k, v in (qspec.get('env') or {}).items()})
+                    lfh = (rdir / 'output.log').open('wb')
+                    proc = sp.Popen(['bash', qspec['script']], cwd=qspec['cwd'], env=env,
+                                    stdin=sp.DEVNULL, stdout=lfh, stderr=sp.STDOUT, start_new_session=True)
+                    rec = {'item_id': iid, 'label': qspec.get('label') or Path(qspec['script']).name,
+                           'script': qspec['script'], 'gpus': gpus, 'master_port': port, 'pid': proc.pid,
+                           'status': 'running', 'started_at': now_iso(), 'log_path': str(rdir / 'output.log')}
+                    atomic_write_json(rdir / 'result.json', rec)
+                    active[iid] = {'proc': proc, 'log_fh': lfh, 'gpus': gpus, 't0': time.time(), 'rdir': rdir, 'rec': rec}
 
-            if draining and not active and not list((sdir / 'queue').glob('*.json')):
-                for g in list(fallbacks):
-                    stop_fb(g)
-                sync_state('drained')
-                return 0
-
-            # Graceful rotation gate: once active runs finish, confirm standby + queue safety before exiting.
-            if want_rotate and not active and now_mono >= rotate_postponed_until:
-                safe_to_rotate = True
-                if not args.skip_standby_chain:
-                    sb = ensure_standby(sdir, base_dir, force=True)
-                    sb_id = sb.get('job_id') or (read_json(sdir / 'jobs.json') or {}).get('standby_job_id')
-                    sb_live = is_live(get_job_info(sb_id)) if sb_id else False
-                    if sb_live is not True:
-                        safe_to_rotate = False
-                        state['warning'] = f'Rotation postponed: no live standby ({sb.get("reason") or sb.get("action")})'
-                        rotate_postponed_until = now_mono + float(args.rotate_retry_sec)
-                    elif not manual_rotate:
-                        comp = find_competing_older_pending(spec.get('partitions'), user, sb_id)
-                        if comp:
-                            safe_to_rotate = False
-                            top = comp[0]
-                            state['warning'] = (
-                                f'Soft-rotation postponed: older pending job {top["job_id"]} '
-                                f'({top["user"]}) ahead of standby {sb_id}'
-                            )
-                            rotate_postponed_until = now_mono + float(args.rotate_retry_sec)
-                if safe_to_rotate:
+                if draining and not active and not list((sdir / 'queue').glob('*.json')):
                     for g in list(fallbacks):
                         stop_fb(g)
-                    (sdir / '.rotate').unlink(missing_ok=True)
-                    state['warning'] = None
-                    sync_state('rotated')
+                    sync_state('drained')
                     return 0
 
-            # Maintain 1-GPU silent fallback workers on leftover idle GPUs (including during tail-job rotation wait).
-            res = None if draining else resolve_fallback_cmd(sdir, read_json(sdir / 'fallback.json'))
-            sig = None if (res is None or res[0] == 'MISSING') else (tuple(res[0]), res[1], tuple(sorted(res[2].items())), res[3])
-            idle = set(free_gpus())
-            for g in list(fallbacks):
-                if (rc := fallbacks[g]['proc'].poll()) is not None:
-                    fallbacks.pop(g)
-                    bo = backoff.setdefault(g, {'until': 0.0, 'fails': 0})
-                    bo['fails'] = 0 if rc == 0 else bo['fails'] + 1
-                    bo['until'] = time.monotonic() + (5 if rc == 0 else min(300, 30 * bo['fails']))
-                    state['warning'] = None if rc == 0 else f'Fallback GPU {g} exited rc={rc} ({bo["fails"]}x)'
-                elif sig is None or g not in idle or fallbacks[g]['sig'] != sig:
-                    stop_fb(g)
-                    backoff.pop(g, None)
-            if res and res[0] == 'MISSING':
-                state['warning'] = f'Fallback missing: {res[1]}'
-            elif sig is not None:
-                argv, fb_cwd, fb_env_extra, silent = res
-                for g in free_gpus():
-                    if g in fallbacks or ((bo := backoff.get(g)) and time.monotonic() < bo['until']):
-                        continue
-                    fenv = dict(os.environ, CUDA_VISIBLE_DEVICES=str(g), NUM_GPUS='1', MASTER_PORT=str(next_port()))
-                    fenv.setdefault('UV_NO_SYNC', '1')
-                    fenv.update({str(k): str(v) for k, v in fb_env_extra.items()})
-                    proc = sp.Popen(argv, cwd=fb_cwd, env=fenv, stdin=sp.DEVNULL,
-                                    stdout=sp.DEVNULL if silent else None, stderr=sp.STDOUT if silent else None,
-                                    start_new_session=True)
-                    fallbacks[g] = {'proc': proc, 'sig': sig}
+                # Graceful rotation gate: once active runs finish, confirm standby + queue safety before exiting.
+                if want_rotate and not active and now_mono >= rotate_postponed_until:
+                    safe_to_rotate = True
+                    if not args.skip_standby_chain:
+                        sb = ensure_standby(sdir, base_dir, force=True)
+                        sb_id = sb.get('job_id') or (read_json(sdir / 'jobs.json') or {}).get('standby_job_id')
+                        sb_live = is_live(get_job_info(sb_id)) if sb_id else False
+                        if sb_live is not True:
+                            safe_to_rotate = False
+                            state['warning'] = f'Rotation postponed: no live standby ({sb.get("reason") or sb.get("action")})'
+                            rotate_postponed_until = now_mono + float(args.rotate_retry_sec)
+                        elif not manual_rotate:
+                            comp = find_competing_older_pending(
+                                spec.get('partitions'), user, sb_id,
+                                freeing_gpus=int(spec.get('gpus') or len(all_gpus)),
+                                node=spec.get('node') or os.uname().nodename,
+                            )
+                            if comp:
+                                safe_to_rotate = False
+                                top = comp[0]
+                                state['warning'] = (
+                                    f'Soft-rotation postponed: older pending job {top["job_id"]} '
+                                    f'({top["user"]}, {top.get("gpus") or "?"} GPU) ahead of standby {sb_id}'
+                                )
+                                rotate_postponed_until = now_mono + float(args.rotate_retry_sec)
+                    if safe_to_rotate:
+                        for g in list(fallbacks):
+                            stop_fb(g)
+                        (sdir / '.rotate').unlink(missing_ok=True)
+                        state['warning'] = None
+                        sync_state('rotated')
+                        return 0
 
-            label = 'rotating' if (want_rotate and active) else ('running' if active else ('fallback' if fallbacks else 'idle'))
-            sync_state(label)
+                # Maintain 1-GPU silent fallback workers on leftover idle GPUs (including during tail-job rotation wait).
+                res = None if draining else resolve_fallback_cmd(sdir, read_json(sdir / 'fallback.json'))
+                sig = None if (res is None or res[0] == 'MISSING') else (tuple(res[0]), res[1], tuple(sorted(res[2].items())), res[3])
+                idle = set(free_gpus())
+                for g in list(fallbacks):
+                    if (rc := fallbacks[g]['proc'].poll()) is not None:
+                        fallbacks.pop(g)
+                        bo = backoff.setdefault(g, {'until': 0.0, 'fails': 0})
+                        bo['fails'] = 0 if rc == 0 else bo['fails'] + 1
+                        bo['until'] = time.monotonic() + (5 if rc == 0 else min(300, 30 * bo['fails']))
+                        state['warning'] = None if rc == 0 else f'Fallback GPU {g} exited rc={rc} ({bo["fails"]}x)'
+                    elif sig is None or g not in idle or fallbacks[g]['sig'] != sig:
+                        stop_fb(g)
+                        backoff.pop(g, None)
+                if res and res[0] == 'MISSING':
+                    state['warning'] = f'Fallback missing: {res[1]}'
+                elif sig is not None:
+                    argv, fb_cwd, fb_env_extra, silent = res
+                    for g in free_gpus():
+                        if g in fallbacks or ((bo := backoff.get(g)) and time.monotonic() < bo['until']):
+                            continue
+                        fenv = dict(os.environ, CUDA_VISIBLE_DEVICES=str(g), NUM_GPUS='1', MASTER_PORT=str(next_port()))
+                        fenv.setdefault('UV_NO_SYNC', '1')
+                        fenv.update({str(k): str(v) for k, v in fb_env_extra.items()})
+                        proc = sp.Popen(argv, cwd=fb_cwd, env=fenv, stdin=sp.DEVNULL,
+                                        stdout=sp.DEVNULL if silent else None, stderr=sp.STDOUT if silent else None,
+                                        start_new_session=True)
+                        fallbacks[g] = {'proc': proc, 'sig': sig}
+
+                label = 'rotating' if (want_rotate and active) else ('running' if active else ('fallback' if fallbacks else 'idle'))
+                sync_state(label)
+            except OSError as exc:
+                state['warning'] = f'Transient OSError (retrying): {exc}'
+                print(f'[{now_iso()}] WARN: controller loop OSError (continuing): {exc}', file=sys.stderr)
+                time.sleep(max(5.0, float(args.poll_interval)))
+                continue
             time.sleep(args.poll_interval)
         exit_code = 128 + int(sig_box['sig'])
     finally:
@@ -586,7 +774,11 @@ def cmd_config(args):
         if float(args.rotate_after_days) < 0:
             raise ValueError(f'rotate_after_days must be >= 0 (got {args.rotate_after_days})')
         cfg['rotate_after_days'] = float(args.rotate_after_days)
-    if args.max_gpus is not None or args.default_time or args.rotate_after_days is not None:
+    if args.standby_depth is not None:
+        if int(args.standby_depth) < 1:
+            raise ValueError(f'standby_depth must be >= 1 (got {args.standby_depth})')
+        cfg['standby_depth'] = int(args.standby_depth)
+    if args.max_gpus is not None or args.default_time or args.rotate_after_days is not None or args.standby_depth is not None:
         cfg['updated_at'] = now_iso()
         atomic_write_json(base / 'config.json', cfg)
     q, src = resolve_max_quota(base)
@@ -595,6 +787,7 @@ def cmd_config(args):
         'effective_max_gpus': q, 'quota_source': src,
         'effective_default_time': cfg.get('default_time') or DEFAULT_TIME,
         'effective_rotate_after_days': cfg.get('rotate_after_days', DEFAULT_ROTATE_DAYS),
+        'effective_standby_depth': int(cfg.get('standby_depth') or DEFAULT_STANDBY_DEPTH),
     }, indent=2))
     return 0
 
@@ -616,12 +809,21 @@ def cmd_start(args):
         rotate_after_days = 0.0
     else:
         rotate_after_days = float(cfg.get('rotate_after_days', DEFAULT_ROTATE_DAYS))
+    if args.no_standby:
+        standby_depth = 0
+    elif args.standby_depth is not None:
+        if int(args.standby_depth) < 1:
+            raise ValueError(f'standby_depth must be >= 1 (got {args.standby_depth})')
+        standby_depth = int(args.standby_depth)
+    else:
+        standby_depth = int(cfg.get('standby_depth') or DEFAULT_STANDBY_DEPTH)
     spec = {
         'name': args.name, 'job_name': args.job_name, 'gpus': args.gpus, 'model': model,
         'partitions': args.partition or MODEL_PARTS[model], 'node': args.node, 'exclude': args.exclude,
         'cpus': args.cpus or max(4, 4 * args.gpus), 'memory': args.mem or f'{min(128, 32 * args.gpus)}G',
         'time_limit': time_limit, 'rotate_after_days': rotate_after_days,
-        'standby_enabled': not args.no_standby, 'max_quota': args.max_quota, 'updated_at': now_iso(),
+        'standby_enabled': not args.no_standby, 'standby_depth': standby_depth,
+        'max_quota': args.max_quota, 'updated_at': now_iso(),
     }
     cwd = str(Path(args.cwd).expanduser().resolve()) if args.cwd else str(Path.cwd().resolve())
     if args.no_fallback:
@@ -660,9 +862,30 @@ def cmd_start(args):
     atomic_write_json(sdir / 'spec.json', spec)
     atomic_write_json(sdir / 'fallback.json', fb)
     active_id, cmd = submit_sbatch(spec, sdir, base, after_job=args.after)
-    atomic_write_json(sdir / 'jobs.json', {'active_job_id': str(active_id), 'standby_job_id': None, 'updated_at': now_iso()})
+    atomic_write_json(sdir / 'jobs.json', {'active_job_id': str(active_id), 'standby_job_id': None, 'standby_chain': [], 'updated_at': now_iso()})
     sb = ensure_standby(sdir, base) if spec['standby_enabled'] else None
     print(json.dumps({'started': True, 'name': args.name, 'active_job_id': str(active_id), 'standby': sb, 'command': cmd}, indent=2))
+    return 0
+
+
+def cmd_chain(args):
+    """Top up an existing session's standby chain to target depth and stage updated controller scripts for upcoming standbys."""
+    base = get_base_dir(args.base_dir)
+    sdir = session_path(base, args.name)
+    spec = read_json(sdir / 'spec.json')
+    if not spec:
+        raise FileNotFoundError(f'Session {args.name!r} not found')
+    cfg = read_json(base / 'config.json') or {}
+    target_depth = int(args.depth) if args.depth is not None else int(spec.get('standby_depth') or cfg.get('standby_depth') or DEFAULT_STANDBY_DEPTH)
+    if target_depth < 1:
+        raise ValueError(f'depth must be >= 1 (got {target_depth})')
+    spec['standby_enabled'] = True
+    spec['standby_depth'] = target_depth
+    spec['updated_at'] = now_iso()
+    atomic_write_json(sdir / 'spec.json', spec)
+    snapshot_scripts(sdir)
+    sb = ensure_standby(sdir, base, force=True, depth=target_depth)
+    print(json.dumps({'session': args.name, 'standby_depth': target_depth, 'standby': sb}, indent=2))
     return 0
 
 
@@ -715,7 +938,8 @@ def cmd_stop(args):
     spec, jobs = read_json(sdir / 'spec.json') or {}, read_json(sdir / 'jobs.json') or {}
     if not spec:
         raise FileNotFoundError(f'Session {args.name!r} not found')
-    active_id, sb_id = jobs.get('active_job_id'), jobs.get('standby_job_id')
+    active_id = jobs.get('active_job_id')
+    chain = get_standby_chain(jobs)
     if args.rotate:
         changed = False
         for k, v in (('gpus', args.gpus), ('partitions', args.partition), ('node', args.node),
@@ -732,11 +956,17 @@ def cmd_stop(args):
             cfg = read_json(base / 'config.json') or {}
             spec['rotate_after_days'] = float(cfg.get('rotate_after_days', DEFAULT_ROTATE_DAYS))
             changed = True
+        if args.standby_depth is not None:
+            if int(args.standby_depth) < 1:
+                raise ValueError(f'standby_depth must be >= 1 (got {args.standby_depth})')
+            spec['standby_depth'] = int(args.standby_depth)
+            atomic_write_json(sdir / 'spec.json', spec)
         if changed:
             atomic_write_json(sdir / 'spec.json', spec)
-            if sb_id:
-                cancel_job(sb_id)
-                jobs['standby_job_id'] = None
+            if chain:
+                for jid in reversed(chain):
+                    cancel_job(jid)
+                set_standby_chain(jobs, [])
                 atomic_write_json(sdir / 'jobs.json', jobs)
         # Check whether the currently running runner.py supports .rotate before snapshotting the updated runner.py for standby.
         old_runner = sdir / 'runner.py'
@@ -744,7 +974,11 @@ def cmd_stop(args):
         snapshot_scripts(sdir)
         sb = ensure_standby(sdir, base, force=True)
         sb_id_final = sb.get('job_id') or (read_json(sdir / 'jobs.json') or {}).get('standby_job_id')
-        competing = find_competing_older_pending(spec.get('partitions'), getpass.getuser(), sb_id_final)
+        node_for_check = spec.get('node') or (get_job_info(active_id) or {}).get('node')
+        competing = find_competing_older_pending(
+            spec.get('partitions'), getpass.getuser(), sb_id_final,
+            freeing_gpus=int(spec.get('gpus') or 0), node=node_for_check,
+        )
         marker = '.rotate' if supports_rotate_marker else '.drain'
         (sdir / marker).write_text(now_iso() + '\n')
         out = {'rotated': True, 'session': args.name, 'marker': marker, 'standby': sb}
@@ -752,10 +986,15 @@ def cmd_stop(args):
             out['warning_competing_older_pending'] = competing
         print(json.dumps(out, indent=2))
         return 0
-    cancelled_sb = sb_id if (sb_id and not args.keep_standby and cancel_job(sb_id)) else None
-    if cancelled_sb:
-        jobs['standby_job_id'] = None
-        atomic_write_json(sdir / 'jobs.json', jobs)
+    cancelled_sbs = []
+    if chain and not args.keep_standby:
+        for jid in reversed(chain):
+            if cancel_job(jid):
+                cancelled_sbs.append(jid)
+        if cancelled_sbs:
+            set_standby_chain(jobs, [j for j in chain if j not in cancelled_sbs])
+            atomic_write_json(sdir / 'jobs.json', jobs)
+    cancelled_sb = cancelled_sbs[-1] if len(cancelled_sbs) == 1 else (cancelled_sbs or None)
     if args.drain:
         (sdir / '.drain').write_text(now_iso() + '\n')
         print(json.dumps({'draining': True, 'session': args.name, 'cancelled_standby': cancelled_sb}, indent=2))
@@ -777,11 +1016,16 @@ def cmd_status(args):
         if not d.is_dir():
             raise FileNotFoundError(f'Session not found: {d}')
         sp_, jb, st = read_json(d / 'spec.json') or {}, read_json(d / 'jobs.json') or {}, read_json(d / 'state.json') or {}
+        chain = get_standby_chain(jb)
+        chain_slurm = [get_job_info(jid) for jid in chain]
         rows.append({
             'name': sp_.get('name') or d.name, 'spec': sp_, 'controller': st,
             'draining': (d / '.drain').exists(), 'rotating': (d / '.rotate').exists(),
             'active_job_id': jb.get('active_job_id'), 'active_slurm': get_job_info(jb.get('active_job_id')),
-            'standby_job_id': jb.get('standby_job_id'), 'standby_slurm': get_job_info(jb.get('standby_job_id')),
+            'standby_job_id': chain[0] if chain else None,
+            'standby_slurm': chain_slurm[0] if chain_slurm else None,
+            'standby_chain': chain,
+            'standby_chain_slurm': chain_slurm,
             'queued': [read_json(p) or {'item_id': p.stem} for p in sorted((d / 'queue').glob('*.json'))],
         })
     if args.json:
@@ -789,12 +1033,17 @@ def cmd_status(args):
         return 0
     print(f'GPU Quota: {cur_gpus if cur_gpus is not None else "n/a"} RUNNING / {f"{max_q} ({q_src})" if max_q else "unset"}')
     for r in rows:
-        asl, ssl, st, sp_ = r['active_slurm'] or {}, r['standby_slurm'] or {}, r['controller'], r['spec']
+        asl, st, sp_ = r['active_slurm'] or {}, r['controller'], r['spec']
         rd = sp_.get('rotate_after_days')
         rot_tag = f' soft_rotate={rd:g}d' if rd else ''
+        chain_parts = []
+        for jid, info in zip(r['standby_chain'], r['standby_chain_slurm']):
+            info = info or {}
+            chain_parts.append(f'{jid} ({info.get("state", "none")} {info.get("reason", "")})'.rstrip())
+        sb_str = ' -> '.join(chain_parts) if chain_parts else 'none'
         print(f'\n[{r["name"]}] {sp_.get("gpus")}x {sp_.get("model")} ({sp_.get("partitions")}){rot_tag}')
         print(f'  Active:  {r["active_job_id"]} ({asl.get("state", "none")} elapsed={asl.get("elapsed", "-")} left={asl.get("time_left", "-")} node={asl.get("node", "-")})')
-        print(f'  Standby: {r["standby_job_id"] or "none"} ({ssl.get("state", "none")} {ssl.get("reason", "")})')
+        print(f'  Standby: {sb_str}')
         print(f'  State:   {st.get("state", "not started")} | active={len(st.get("active_items") or [])} | fb_gpus={st.get("fallback_gpus", [])} | queued={len(r["queued"])}')
         if st.get('warning'):
             print(f'  WARNING: {st["warning"]}')
@@ -838,6 +1087,7 @@ def build_parser():
     c.add_argument('--max-gpus', type=int)
     c.add_argument('--default-time')
     c.add_argument('--rotate-after-days', type=float, help='Soft graceful rotation interval in days (default: 5; 0 disables)')
+    c.add_argument('--standby-depth', type=int, help='Number of chained pending standbys to maintain (default: 2)')
     c.set_defaults(func=cmd_config)
 
     s = sub.add_parser('start', help='Start or reuse a named GPU session')
@@ -853,6 +1103,7 @@ def build_parser():
     s.add_argument('--time', dest='time_limit')
     s.add_argument('--days', type=float)
     s.add_argument('--rotate-after-days', type=float, help='Soft graceful rotation interval in days (default: 5 for UNLIMITED, 0 for finite --time)')
+    s.add_argument('--standby-depth', type=int, help='Number of chained pending standbys to maintain (default: 2)')
     s.add_argument('--max-quota', type=int)
     s.add_argument('--fallback-script')
     s.add_argument('--no-fallback', action='store_true')
@@ -862,6 +1113,11 @@ def build_parser():
     s.add_argument('--force', action='store_true')
     s.add_argument('--dry-run', action='store_true')
     s.set_defaults(func=cmd_start)
+
+    ch = sub.add_parser('chain', help='Top up standby chain depth and stage updated scripts for an existing session')
+    ch.add_argument('name', nargs='?', default='default')
+    ch.add_argument('--depth', type=int, help='Target chained standby depth (default: session/config depth or 2)')
+    ch.set_defaults(func=cmd_chain)
 
     a = sub.add_parser('add', help='Enqueue a K-GPU experiment script')
     a.add_argument('--name', default='default')
@@ -893,7 +1149,8 @@ def build_parser():
     st.add_argument('--keep-standby', action='store_true')
     for flag, kw in (('--gpus', {'type': int}), ('--partition', {}), ('--node', {}), ('--exclude', {}),
                      ('--cpus', {'type': int}), ('--mem', {}), ('--time', {'dest': 'time_limit'}),
-                     ('--days', {'type': float}), ('--rotate-after-days', {'type': float})):
+                     ('--days', {'type': float}), ('--rotate-after-days', {'type': float}),
+                     ('--standby-depth', {'type': int})):
         st.add_argument(flag, **kw)
     st.set_defaults(func=cmd_stop)
 

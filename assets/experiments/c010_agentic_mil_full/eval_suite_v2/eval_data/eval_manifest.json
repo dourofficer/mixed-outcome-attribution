@@ -1,0 +1,91 @@
+{
+  "smoke": false,
+  "standardization": {
+    "version": "standardize_v2",
+    "obs_max_tokens": 1536,
+    "eval_max_seq_len": 48000,
+    "strip_html_metadata": true,
+    "strip_answer_reason_headers": true,
+    "anonymize_host_paths": true,
+    "strip_trailing_terminate": true,
+    "strip_harness_footers": true,
+    "strip_inline_base64": true,
+    "strip_wwhc_python_warnings": false,
+    "te_m1_fix_ledger_role": true,
+    "te_m1_dedup_toolcalls_obs": true,
+    "te_cap_drop_speaker_select": false
+  },
+  "split_counts": {
+    "ww_hc": 58,
+    "ww_ag": 126,
+    "te_m1": 90,
+    "te_cap": 85
+  },
+  "ww_ag_recast124_count": 124,
+  "te_m1_traces_with_ocr": 68,
+  "diagnostics": {
+    "ocr_cache_entries": 2070,
+    "te_m1_diag": {
+      "counts": {
+        "unwrapped_ledgers": 1217,
+        "env_imgs_seen": 622,
+        "env_imgs_ocred": 622,
+        "steps_with_env_obs": 702,
+        "skipped_invalid_gt": 1
+      },
+      "leak_violations": []
+    },
+    "te_cap_diag": {
+      "counts": {
+        "canonicalized_speaker_select": 733,
+        "steps_with_term_obs": 315
+      },
+      "leak_violations": []
+    }
+  },
+  "te_cap_drop_speaker_select_diag": {
+    "counts": {
+      "dropped_speaker_select": 733,
+      "steps_with_term_obs": 315
+    },
+    "leak_violations": []
+  },
+  "token_stats": {
+    "ww_hc": {
+      "n_traces": 58,
+      "gt_clipped_at_cap": 4,
+      "gt_clipped_pct": 7.02,
+      "trace_p50": 8601,
+      "trace_p90": 27262,
+      "trace_max": 39468,
+      "n_exceed_eval_max_seq": 0
+    },
+    "ww_ag": {
+      "n_traces": 126,
+      "gt_clipped_at_cap": 1,
+      "gt_clipped_pct": 0.79,
+      "trace_p50": 2235,
+      "trace_p90": 4815,
+      "trace_max": 12218,
+      "n_exceed_eval_max_seq": 0
+    },
+    "te_m1": {
+      "n_traces": 90,
+      "gt_clipped_at_cap": 0,
+      "gt_clipped_pct": 0.0,
+      "trace_p50": 6973,
+      "trace_p90": 11939,
+      "trace_max": 20629,
+      "n_exceed_eval_max_seq": 0
+    },
+    "te_cap": {
+      "n_traces": 85,
+      "gt_clipped_at_cap": 12,
+      "gt_clipped_pct": 14.12,
+      "trace_p50": 4860,
+      "trace_p90": 10999,
+      "trace_max": 22637,
+      "n_exceed_eval_max_seq": 0
+    }
+  }
+}

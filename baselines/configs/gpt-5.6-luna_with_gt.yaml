@@ -1,0 +1,53 @@
+# Full benchmark config: GPT-5.6-Luna WITH ground-truth answer in prompts.
+# Export OPENAI_API_KEY (and OPENAI_BASE_URL if using a proxy/custom endpoint) before running.
+backend: openai
+model: gpt-5.6-luna
+model_name: gpt-5.6-luna
+api_key_env: OPENAI_API_KEY
+api_base_url_env: OPENAI_BASE_URL
+
+# Verbatim parameters passed to chat.completions.create.
+# Reasoning-capable GPT-5.x endpoints typically accept `max_completion_tokens` and omit `temperature`.
+# If your gateway uses standard Chat Completions `max_tokens`, swap `max_completion_tokens` -> `max_tokens`.
+api_params:
+  max_completion_tokens: 16384
+
+# Optional pricing (USD per 1M tokens) for estimated cost reporting; update to your gateway rates.
+pricing_per_1m:
+  input: 0.0
+  output: 0.0
+
+concurrency: 8
+max_retries: 6
+timeout: 300.0
+
+data_root: data/attribution
+output_root: baselines/outputs
+trace_format: unified        # unified (default) | raw_output_only
+ocr_cache: baselines/assets/te_m1_ocr_cache.json
+include_gt: true             # --with-gt
+
+splits:
+  - ww_hc
+  - ww_ag
+  - te_m1
+  - te_cap
+
+methods:
+  - all_at_once
+  - step_by_step
+  - chief
+  - errorprobe
+  - raffles
+  - sdbl
+
+# Method-specific settings
+step_mode: early_stop        # step_by_step: early_stop (API-efficient) | batch
+chief_rag_mode: lexical      # chief: lexical (zero-dep bundled KB) | faiss | off
+chief_step_hint: "on"        # chief: "on" (explicit 0-based index hint) | "off"
+raffles_max_iters: 2
+raffles_threshold: 350
+sdbl_strategy: easd          # sdbl: easd (Expertise-Assisted) | ssd (Stepwise)
+sdbl_scope_size: 5
+sdbl_chunk_steps: 40
+max_obs_chars: 12000

@@ -1,0 +1,18 @@
+# NVIDIA Llama-3.1-Nemotron-Nano-8B-v1 (LlamaForCausalLM) in bfloat16 with attention + MLP LoRA adapters for 4096-ctx math warm-start.
+# Mirrors qwen35_9b_lora_v1.yaml and granite42_8b_lora_v1.yaml for C005 clean mixed ActPRM training. Frozen once used.
+name: Llama-3.1-Nemotron-Nano-8B-v1 bf16 LoRA (4096 ctx)
+model_path: /export/home3/thanhdo/hub/nvidia/Llama-3.1-Nemotron-Nano-8B-v1
+dtype: bfloat16
+max_seq_len: 4096
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj

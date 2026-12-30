@@ -1,0 +1,617 @@
+% Foundational Data Hygiene, Trajectory Standardization, and Failure-Mode Diagnosis
+% for Outcome-Only Multi-Agent Attribution
+% Build: ./build.sh  (pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.45cm,top=1.1cm,bottom=1.15cm,footskip=0.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{framed}
+\usepackage{flafter}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt,hypcap=false]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.25em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.4pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.94}
+\renewcommand{\bottomfraction}{0.94}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.90}
+\setlength{\emergencystretch}{2.5em}
+\renewcommand{\arraystretch}{1.06}
+
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\definecolor{rowgray}{gray}{0.91}
+\definecolor{eqbg}{gray}{0.965}
+\definecolor{eqfr}{gray}{0.74}
+
+\newenvironment{eqbox}{%
+  \def\FrameCommand{\fboxsep=6.5pt\fboxrule=0.7pt\fcolorbox{eqfr}{eqbg}}%
+  \MakeFramed{\advance\hsize-\width\FrameRestore}\noindent\ignorespaces}{\endMakeFramed}
+
+\newenvironment{neutralbox}[1][]{%
+  \def\FrameCommand{\fboxsep=6.5pt\fboxrule=0.7pt\fcolorbox{eqfr}{eqbg}}%
+  \MakeFramed{\advance\hsize-\width\FrameRestore}%
+  \if\relax\detokenize{#1}\relax\else
+    {\noindent\textcolor{ink}{\sffamily\bfseries #1}\par\nobreak\vspace{2.5pt}}%
+  \fi\noindent\ignorespaces}{\endMakeFramed}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{9.5pt plus 2pt minus 1pt}{3pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{6.5pt plus 2pt minus 1pt}{2pt}{\small\sffamily\bfseries\color{ink}}}
+\renewcommand\refname{\normalsize\sffamily\bfseries\color{secblue} References}
+\makeatother
+
+\newcommand{\Sk}{S_k}
+\newcommand{\Ssm}{S_{\mathrm{sm},\kappa}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Foundational Data Hygiene, Trajectory Standardization, and Failure-Mode Diagnosis for Outcome-Only Multi-Agent Attribution}\\[2pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 30 December 2026 \quad$\cdot$\quad Technical Report (Foundational Study and 359-Trajectory Forensic Audit)}}
+
+\section{Introduction and Controlled Problem Setup}
+
+We investigate step-level \textbf{failure attribution} in multi-agent systems learned strictly from trajectory-level binary outcomes. Let
+\begin{equation}
+\mathcal{D} = \bigl\{(x_i, \tau_i, y_i)\bigr\}_{i=1}^{N},
+\qquad \tau_i = (s_1,\dots,s_{T_i}),
+\qquad y_i \in \{0,1\},
+\label{eq:dataset}
+\end{equation}
+denote a training corpus of $N$ multi-agent trajectories generated on input tasks $x_i$, where each step $s_t$ is a single agent turn (optionally paired with its immediate environment observation) and $y_i = 1$ denotes task success while $y_i = 0$ denotes failure. Training and validation observe binary outcomes $y_i$ exclusively: there are zero step-level annotations, zero task overlap between training/validation and out-of-distribution (OOD) test benchmarks, and no ground-truth task answers provided at inference.
+
+Cast as \textbf{Multiple-Instance Learning (MIL)} \cite{dietterich1997mil}, each trajectory $\tau$ is a bag of $T$ ordered steps. A causal sequence encoder $\mathrm{Enc}_\theta$ processes $(x, s_1,\dots,s_T)$ in a single forward pass to produce prefix-conditioned representations $(h_1,\dots,h_T) = \mathrm{Enc}_\theta(x, s_1,\dots,s_T)$ extracted at the final token of each step with zero future leakage, and a linear scoring head maps each representation to a scalar step-validity logit:
+\begin{equation}
+z_t = g_\theta(h_t) \in \mathbb{R}, \qquad t = 1,\dots,T,
+\label{eq:causal_head}
+\end{equation}
+where higher $z_t$ indicates a healthy execution state and lower $z_t$ indicates trajectory failure. Given a failed test trajectory $(x, \tau)$ with an unobserved earliest erroneous step $t^\star \in \{1,\dots,T\}$, an inference readout maps $(z_1,\dots,z_T)$ to blame scores $r_t \in \mathbb{R}$ and predicts $\hat{t} = \arg\max_{t} r_t$ (or a Top-$K$ ranking).
+
+\textbf{Research question.} \emph{Before introducing cross-step representation architectures or explicit multi-trajectory contrastive losses, how far can clean mixed-outcome data curation, lossless trajectory standardization, mathematical warm-starting, and single-trajectory causal MIL push zero-step-label failure attribution across Magentic-One and CaptainAgent benchmarks, and what structural bottlenecks remain?}
+
+\textbf{Contributions.}
+\begin{itemize}\setlength{\itemsep}{1.4pt}
+  \item \textbf{Controlled data hygiene and backbone warm-start principles:} We isolate same-task mixed-outcome pairing, shortcut removal (inverted labels, search-engine imbalance, and broken-tool parametric timeout rescues), domain alignment across $4{,}000$-trajectory corpora per system, and mathematical reasoning warm-starting across four 8B--9B backbones.
+  \item \textbf{Lossless trajectory standardization backed by GPU counterfactuals:} We uncover and resolve severe benchmark-fidelity defects---including unmerged standalone terminal turns absorbing $67.46\%$ of Who\&When Algorithm-Generated predictions, Orchestrator progress-ledger erasure on $44.44\%$ of TraceElephant Magentic-One ground-truth steps, and $1{,}044$ raw logger role misattributions---verified via zero-retraining counterfactual forward passes ($+4.76$ to $+5.56$ points Top-1; $+11.11$ points Within-1).
+  \item \textbf{Deconfounded signal proof and 359-trajectory failure-mode audit:} We establish that single-trajectory MIL learns genuine within-trajectory step discrimination (step AUROC $73.10\text{--}80.90\%$, onset AUROC $74.80\text{--}82.50\%$) while isolating three endogenous bottlenecks---a causal observability horizon ($32.59\%$ delayed errors where accuracy collapses $3\times\text{--}9\times$ to $9.40\%$), orchestrated role-transition sawtooth ($77.87\%$ step bounce and $0.00\%$ Orchestrator accuracy), and terminal-synthesis gradient monopoly ($26.46\%$ of all misses, unfixable by post-hoc masking)---that define the concrete modeling agenda for subsequent architectural and multi-trajectory stages.
+\end{itemize}
+
+\subsection{Single-Trajectory MIL Pooling Objectives}
+
+Each single-trajectory objective aggregates the scoreable step logits $z = (z_1,\dots,z_T)$ into a bag-level logit $S(z)$ and minimizes trajectory binary cross-entropy $\mathcal{L}_{\mathrm{MIL}} = -\mathbb{E}_{(\tau,y)}[y\log\sigma(S(z)) + (1-y)\log(1-\sigma(S(z)))]$. We evaluate six pooling families alongside two disqualified regularizers:
+
+\begin{eqbox}
+\textbf{Core Single-Trajectory MIL Poolers.} Letting $z_{(1)} \le z_{(2)} \le \dots \le z_{(T)}$ denote ascending sorted step logits and $p_t = \sigma(z_t)$:
+\begin{align}
+\Ssm(z) &= -\frac{1}{\kappa}\!\left(\log\sum_{t=1}^{T} e^{-\kappa z_t} - \log T\right) &&\text{(Length-Invariant Soft-Min, } \kappa \in \{0.5, 1.0\}\text{)}, \label{eq:softmin} \\
+\Sk(z) &= \frac{1}{k'}\sum_{j=1}^{k'} z_{(j)}, \quad k' = \min(k, T) &&\text{(Bottom-$k$ Mean, } k = 3\text{)}, \label{eq:botk} \\
+S_{\mathrm{cvar}}(z) &= \tfrac{1}{2}\,S_{k_T}(z) + \tfrac{1}{2}\,S_{\mathrm{sm},1.0}(z), \;\; k_T = \mathrm{clip}(\lfloor 0.20\,T\rceil,2,5) &&\text{(CVaR-20\% Soft-Min)}, \label{eq:cvar} \\
+S_{\mathrm{mean}}(z) &= \frac{1}{T}\sum_{t=1}^{T} z_t, \qquad S_{\mathrm{nor}}(z) = \mathrm{logit}\!\left(\prod_{t=1}^{T} p_t\right) &&\text{(Mean and Log-Noisy-OR)}. \label{eq:mean_nor}
+\end{align}
+\end{eqbox}
+
+Length-Invariant Soft-Min subtracts $\log T$ so a trajectory of constant logits $z_t \equiv c$ pools to $c$ regardless of step count $T$, preventing length bias while weighting low-logit turns smoothly via inverse temperature $\kappa$. Bottom-3 Mean averages the three lowest turns to resist single-step terminal collapse, whereas CVaR-20\% Soft-Min adapts $k$ to trajectory length while preserving smooth gradient flow across all steps through a $50/50$ Soft-Min anchor. Mean MIL dilutes sparse errors over long trajectories, and Log-Noisy-OR models trajectory success as the conjunction of independent step successes.
+
+We also tested two seemingly natural alternatives and ruled both out empirically: \textbf{uniform per-prefix binary cross-entropy}, which supervises every prefix $t \in \{1,\dots,T\}$ toward the final outcome $y$, and \textbf{pass-variance regularization}, which penalizes $\mathrm{Var}(z_{1:T})$ on passing trajectories. Supervising early healthy turns of failing trajectories toward $y{=}0$ pulls intermediate logits toward the noisy prior $0.5$, collapsing within-trajectory logit standard deviation to $0.29\text{--}0.58$ (versus $1.49\text{--}2.40$ under pure Soft-Min) and reducing TraceElephant CaptainAgent Top-1 accuracy by $10\text{--}18$ points (Appendix~\ref{app:secondary}). Similarly, cold-start pass-variance penalties squashed step-logit spread to $0.42\text{--}0.62$ and degraded localization. All scaled runs therefore set pass-variance weight and logit $L_2$ weight to zero with decoupled gradient clipping at norm $1.0$.
+
+\subsection{Local Onset Readouts and Deconfounded Evaluation Metrics}
+
+Because causal hidden states $h_t$ inherit prior errors for all $t > t^\star$, raw negative logits ($r_t = -z_t$) systematically point to late downstream symptoms rather than the initiating mistake. We therefore compare seven inference readouts over scoreable steps $t \in \{1,\dots,T\}$ with $p_t = \sigma(z_t)$:
+
+\begin{eqbox}
+\textbf{Local Onset Readout Rules.} With step-zero baselines $z_0 = 0$, $z_0^{\mathrm{clamp}} = \max(0, z_1)$ (or an explicit prompt prior), $p_0 = 1$, and median-centered probabilities $\tilde{p}_t = \sigma(z_t - \mathrm{median}(z))$:
+\begin{align}
+r_t^{\mathrm{drop}} &= z_{t-1} - z_t, \qquad r_t^{\mathrm{clamp}} = z_{t-1}^{\mathrm{clamp}} - z_t &&\text{(Logit Drop and Baseline-Clamped Drop)}, \label{eq:ld} \\
+r_t^{\mathrm{pdrop}} &= p_{t-1} - p_t, \qquad r_t^{\mathrm{med}} = \tilde{p}_{t-1} - \tilde{p}_t &&\text{(Probability Drop and Median-Centered Drop)}, \label{eq:pd} \\
+r_t^{\mathrm{post}} &= \log(1 - p_t) + \sum_{j=1}^{t-1} \log p_j, \qquad r_t^{\mathrm{neg}} = -z_t &&\text{(First-Error Posterior and Raw Negative Logit)}, \label{eq:fep} \\
+r_t^{\mathrm{thr}} &= -z_t + 10^3\,\mathbb{I}\!\bigl[t = \min\{j : p_j < 0.5\}\bigr] &&\text{(Fixed-Threshold Onset at 0.5)}. \label{eq:ft_neg}
+\end{align}
+\end{eqbox}
+
+Logit drop and probability drop locate the sharpest single-step validity cliff; first-error posterior scores the log-probability that steps $1,\dots,t-1$ succeed and step $t$ is the first failure; fixed-threshold onset at 0.5 flags the earliest turn crossing $p_t < 0.5$ (falling back to $-z_t$ when all turns remain positive).
+
+\textbf{Deconfounded evaluation and diagnostic metrics.} On every OOD test benchmark, each failed trajectory has a single annotated earliest error $t^\star$. Beyond primary \textbf{Top-$K$ Accuracy} ($K \in \{1, 3, 5\}$) and \textbf{Within-1 Accuracy} ($|\hat{t} - t^\star| \le 1$), we track six deconfounded diagnostics to separate genuine error localization from positional or role shortcuts:
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Within-trajectory step AUROC:} Per-trajectory AUROC comparing pre-error step logits $\{z_t : t < t^\star\}$ against post-error logits $\{z_t : t \ge t^\star\}$, averaged over trajectories with $t^\star > 1$. Chance is $50.00\%$.
+  \item \textbf{Pre- versus post-$t^\star$ onset AUROC:} Per-trajectory AUROC comparing $\{z_t : t < t^\star\}$ solely against the initiating error logit $z_{t^\star}$, testing whether the model depresses validity specifically at onset rather than merely at the end.
+  \item \textbf{Interior versus terminal accuracy:} Top-1 accuracy partitioned into interior errors ($t^\star < T - 3$) and tail errors ($t^\star \ge T - 3$), exposing models that rely on terminal-step shortcuts.
+  \item \textbf{Interior-minus-terminal logit gap:} Mean difference $\mathrm{mean}(z_{1:T-1}) - z_T$ across failed validation trajectories, measuring how strongly late synthesis steps monopolize negative logits.
+  \item \textbf{Step-bounce rate:} Fraction of drops exceeding $0.25$ logits whose immediately following step rebounds by more than $50\%$ of the drop ($z_{t+1} - z_t > 0.5(z_{t-1} - z_t)$), diagnosing role-oscillation sawtooth.
+  \item \textbf{Label-free validation selection metrics:} Outcome-only validation AUROC on full trajectories, same-task pairwise accuracy (fraction of mixed-outcome validation task pairs where the passing trajectory outscores the failing sibling), and \textbf{trimmed interior validation AUROC} computed after dropping the final three steps of each validation trajectory to select checkpoints without rewarding terminal shortcuts.
+\end{itemize}
+
+\section{Data Curation, Task Pairing, and Backbone Warm-Start Principles}
+
+We construct outcome-only training and validation corpora separately for two multi-agent frameworks: \textbf{Magentic-One} (evaluated zero-shot on Who\&When Hand-Crafted, WW-HC, $n{=}58$, and TraceElephant Magentic-One, TE-M1, $n{=}90$) and \textbf{CaptainAgent} (evaluated zero-shot on Who\&When Algorithm-Generated, WW-AG, $n{=}126$ full / $n{=}124$ model-step subset, and TraceElephant CaptainAgent, TE-Cap, $n{=}85$) \cite{zhang2025whowhen,chen2026traceelephant}. Every design choice below was isolated through controlled ablations on Qwen3.5-9B (LoRA adapters $r{=}16,\;\alpha{=}32$, single seed per ablation arm; implementation details in Appendix~\ref{app:details}).
+
+\subsection{Same-Task Mixed-Outcome Pairing vs.\ Task-Disjoint Supervision}
+
+\textbf{Eliminating prompt-difficulty memorization.} Under binary outcome supervision, a trajectory encoder can achieve near-perfect training accuracy simply by memorizing which prompts $x_i$ belong to passing versus failing tasks, without inspecting agent execution steps at all. To quantify this shortcut, we trained controlled 6-arm sweeps ($N{=}2{,}400$ trajectories, $1{,}200$ passing / $1{,}200$ failing, 5 epochs, zero explicit sibling contrast) contrasting \emph{task-mixed} curation (every training task contributes both passing and failing rollouts) against \emph{task-disjoint} curation ($0\%$ task overlap between passing and failing trajectories), crossed with cold-start versus mathematical warm-start initialization (Table~\ref{tab:mixed_vs_disjoint}).
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{4.6pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+System & Training Regime & Val & Val & Val Int. & Split 1 & Split 2 & Mean & Oracle Peak \\
+ & ($N{=}2{,}400$, 5 ep) & AUROC & Pair & AUROC & Top-1 & Top-1 & Top-1 & Top-1 (Ep) \\
+\midrule
+Magentic-One & Cold-Start, Task-Mixed & \textbf{68.19} & \textbf{69.11} & \textbf{57.15} & 13.79 & 12.22 & 13.00 & 13.81 (2.0) \\
+Magentic-One & Cold-Start, Task-Disjoint & 62.48 & 67.80 & 56.58 & 15.52 & 13.33 & 14.42 & 15.90 (1.5) \\
+\rowcolor{rowgray}Magentic-One & Math Warm-Start, Task-Mixed & 62.31 & 62.30 & 52.99 & \textbf{20.69} & \textbf{18.89} & \textbf{19.79} & \textbf{21.21} (2.5) \\
+\midrule
+CaptainAgent & Cold-Start, Task-Mixed & \textbf{57.37} & 56.01 & \textbf{56.12} & 7.94 & 16.47 & 12.21 & 14.76 (4.5) \\
+CaptainAgent & Cold-Start, Task-Disjoint & 52.31 & 53.78 & 52.46 & 7.94 & 11.76 & 9.85 & 18.14 (2.5) \\
+\rowcolor{rowgray}CaptainAgent & Math Warm-Start, Task-Mixed & 57.11 & \textbf{56.59} & 54.74 & \textbf{15.87} & \textbf{18.82} & \textbf{17.34} & \textbf{17.95} (2.0) \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Task-mixed versus task-disjoint curation and warm-start control ($N{=}2{,}400$, Bottom-3 Mean MIL, values in \%).} Split 1 and Split 2 denote WW-HC and TE-M1 for Magentic-One and unmerged WW-AG and TE-Cap for CaptainAgent, evaluated at best validation AUROC under baseline-clamped logit drop (single seed). Bold marks best per system.}
+\label{tab:mixed_vs_disjoint}
+\end{table}
+
+Table~\ref{tab:mixed_vs_disjoint} and prompt-level diagnostics expose severe memorization under task-disjoint training. On CaptainAgent, task-disjoint training drove training binary cross-entropy to $0.008$ ($100.00\%$ training accuracy) while held-out validation AUROC collapsed to $50.28\%$ at epoch 5; passive prompt-only logit standard deviation exploded $6\times$ (from $0.28$ to $1.70$), with across-trajectory variance reaching $4\times$ within-trajectory variance. Task-disjoint Magentic-One similarly memorized prompts to $0.005$ training loss ($100.00\%$ accuracy). Under task-mixed curation, identical prompts appear with both $y{=}1$ and $y{=}0$, completely neutralizing prompt-only shortcuts (subtracting prompt logits changed validation AUROC by $0.00$ points).
+
+\textbf{Role of same-task paired mini-batching.} Even when no explicit cross-trajectory loss is active ($\lambda{=}0$), mini-batch composition matters. Unpaired random shuffling allows individual optimizer steps to see imbalanced data sources or unmatched tasks, introducing high gradient variance across heterogeneous multi-agent domains. Grouping each mini-batch of 16 trajectories into balanced pass/fail pairs from identical sources and matching tasks ($100.00\%$ same-source pairing, averaging $4.10/8$ same-task pairs per batch on Magentic-One and $3.34/8$ on CaptainAgent) stabilizes optimization and ensures that prompt-difficulty cues cancel out in expectation within every gradient step.
+
+\subsection{Spurious Outcome Shortcuts, Domain Alignment, and Scaled Corpus Design}
+
+\textbf{Removing inverted labels, search-engine imbalance, and phantom timeout rescues.} Per-source validation slicing across the initial $2{,}400$-trajectory sweeps uncovered four concrete data shortcuts that corrupted outcome-only gradients:
+\begin{itemize}\setlength{\itemsep}{1.3pt}
+  \item \textbf{Inverted and format-noisy sources:} Across all four models on both multi-agent systems, two tabular/code sources exhibited empirically inverted validation AUROC below chance: TableBench ($31.00\text{--}44.00\%$, caused by inverted gold answers and inaccessible CSV attachments) and DA-Code ($36.00\text{--}51.00\%$, caused by brittle formatting checks marking semantically identical ``Yes'' versus ``True'' CSV outputs as failures). Dropping both sources immediately lifted clean validation AUROC.
+  \item \textbf{Search-engine outcome shortcut:} In earlier Magentic-One rollouts, trajectories executed with Google search achieved a $56.80\%$ pass rate versus $41.80\%$ under DuckDuckGo---a $15.00$-point domain cue readable directly from browser URLs and page headers. Balancing every source, search-engine bucket, and timeout stratum $50/50$ neutralized source AUROC to $50.00\%$ and search-engine AUROC to $51.58\%$.
+  \item \textbf{Phantom timeout-rescue false passes:} Auditing CaptainAgent training logs revealed that $156/700$ ($22.29\%$) passing trajectories in the tool-call view were actually group-chat timeouts ($y{=}1$, timeout flag true) in which expert tools repeatedly failed to retrieve evidence, yet the outer Orchestrator bypassed the failed team and guessed the correct answer from parametric memory (Case Study 1). Retaining such trajectories forces MIL to assign positive logits to visibly broken tool executions and contributes directly to a $-4.60$ logit penalty against prose-only turns. Filtering all timed-out trajectories symmetrically across both training views eliminates this corruption entirely ($0/4{,}000$ timeouts in the final corpora).
+  \item \textbf{Domain alignment:} Earlier CaptainAgent pools contained $32.50\%$ standalone coding tasks (BigCodeBench and MBPP+) and only $39.40\%$ web browsing, whereas TraceElephant CaptainAgent is $91.80\%$ web, document, and multi-hop reasoning. Replacing excess coding trajectories with clean non-coding web, file, PDF, spreadsheet, and science QA rollouts shifted the $4{,}000$-trajectory CaptainAgent corpus to $95.70\%$ web/file/document/science QA and $4.30\%$ coding ($1{,}673$ unique tasks, $+41\%$ task diversity), matching Magentic-One ($3.60\%$ coding).
+\end{itemize}
+
+\clearpage
+\begin{neutralbox}[Case Study 1: CaptainAgent Phantom Timeout-Rescue False Pass (Filtered Out)]
+\textbf{Task (Australian Census QA, binary label $y{=}1$, timeout flag true, $T{=}34$ steps):} \emph{Using abs.gov.au, list which of four specified Australian Local Government Areas had $>50\%$ married and $<10\%$ divorced residents in the 2011 Census.}\\[2.5pt]
+\textbf{Step 31 [WebServing Expert]:} \emph{``I found a reference to the 2011 Community Profiles for Southern Grampians in the search results. Let me try to construct the direct URL and access the data...''} (repeated failed searches reach group-chat turn limit).\\
+\textbf{Step 32 [Orchestrator, summary]:} \emph{``The task was not completed. No final answer could be determined because the expert team failed to retrieve the specific 2011 Census data...''}\\
+\textbf{Step 33 [Orchestrator, final synthesis]:} \emph{``The expert team was unable to retrieve the specific 2011 Census data from abs.gov.au due to tool limitations... Given the constraints of the task and the inability to verify the actual data, this answer is based on typical demographic patterns for these types of Australian regional areas.''}\\[2pt]
+{\footnotesize\textcolor{ourfr}{\emph{Diagnosis:} Despite complete tool failure and an explicit statement that the task was not completed, the parametric guess matches the gold subset ($y{=}1$). Under outcome-only MIL, this falsely pushes every failing tool step in the trajectory upward.}}
+\end{neutralbox}
+
+\textbf{Final scaled corpus statistics.} Table~\ref{tab:corpus} summarizes the locked $4{,}000$-trajectory training corpora, $440$-trajectory held-out validation splits (rendered in both benchmark views per system), and all four standardized OOD test benchmarks. Across both training corpora, pass/fail counts are exact $2{,}000 / 2{,}000$, source-identity AUROC is $50.00\%$, length AUROC is $50.66\%$ (Magentic-One) and $51.20\%$ (CaptainAgent), timeout count is zero, and task overlap with validation and OOD test sets is strictly zero.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{3.4pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+Dataset Split & Role & Tasks & Traj. & Pass / Fail & Med. & Mean & Max \\
+ &  &  &  &  & Steps & Steps & Steps \\
+\midrule
+Magentic-One Curated (Dual-View) & Train (outcomes) & 976 & 4{,}000 & 2{,}000 / 2{,}000 & 22.0 & 28.3 & 108 \\
+Magentic-One Held-Out (WW-HC View) & Val (outcomes) & 144 & 440 & 220 / 220 & 25.0 & 32.8 & 107 \\
+Magentic-One Held-Out (TE-M1 View) & Val (outcomes) & 144 & 440 & 220 / 220 & 17.0 & 22.5 & 71 \\
+\midrule
+CaptainAgent Curated (Dual-View) & Train (outcomes) & 1{,}673 & 4{,}000 & 2{,}000 / 2{,}000 & 10.0 & 14.5 & 72 \\
+CaptainAgent Held-Out (WW-AG View) & Val (outcomes) & 112 & 440 & 220 / 220 & 5.0 & 6.8 & 25 \\
+CaptainAgent Held-Out (TE-Cap View) & Val (outcomes) & 112 & 440 & 220 / 220 & 19.5 & 23.2 & 66 \\
+\midrule
+Who\&When Hand-Crafted (WW-HC) \cite{zhang2025whowhen} & OOD Test & 58 & 58 & 0 / 58 & 26.5 & 40.9 & 109 \\
+Who\&When Algorithm-Generated (WW-AG) \cite{zhang2025whowhen} & OOD Test & 126 & 126 & 0 / 126 & 6.0 & 5.7 & 10 \\
+TraceElephant Magentic-One (TE-M1) \cite{chen2026traceelephant} & OOD Test & 90 & 90 & 0 / 90 & 28.0 & 29.3 & 50 \\
+TraceElephant CaptainAgent (TE-Cap) \cite{chen2026traceelephant} & OOD Test & 85 & 85 & 0 / 85 & 13.0 & 20.5 & 59 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Final standardized corpus and benchmark statistics.} Training and validation observe binary trajectory outcomes only with zero task overlap across splits; step counts reflect the final lossless standardization (including merged terminal turns on WW-AG and preserved progress ledgers on TE-M1).}
+\label{tab:corpus}
+\end{table}
+
+\subsection{Mathematical Warm-Start vs.\ Cold-Start Across Four 8B--9B Backbones}
+
+\textbf{Cross-architecture replication on mathematical reasoning.} To initialize step-validity representations before long-horizon agentic training---and to select a second non-Qwen model family for subsequent multi-backbone verification---we trained four open-weight 8B--9B backbones identically on binary outcomes of $10{,}000$ mixed-outcome ActPRM mathematical reasoning trajectories ($5{,}000$ pass/fail task pairs, $312$ optimizer steps, Soft-Min MIL $\kappa{=}1.0$, zero step labels) \cite{duan2025} and evaluated zero-shot step localization on ActPRM Clean, ActPRM Locked, PRM800K, and ProcessBench (Table~\ref{tab:math_warmstart}). An initial diagnostic on Llama-3.1-Nemotron-Nano-8B also exposed a critical tokenization defect: omitting the beginning-of-sequence attention-sink token in plain prompt formatting spiked solution perplexity to $555.76$ and froze validation AUROC at $55.16\%$; applying each model's official chat template with explicit beginning-of-sequence tokens restored perplexity to $1.26$ (and $1.28$ on Ministral-3-8B-Reasoning).
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{3.0pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llcccccccc@{}}
+\toprule
+Backbone (Ckpt.) & Readout & Val & \multicolumn{2}{c}{ActPRM Clean} & ActPRM & \multicolumn{2}{c}{PRM800K} & \multicolumn{2}{c}{ProcessBench} \\
+\cmidrule(lr){4-5}\cmidrule(lr){7-8}\cmidrule(lr){9-10}
+ &  & AUC & Step@1 & AUC-1st & Locked & Step@1 & AUC-1st & Step@1 & F1 \\
+\midrule
+Qwen3.5-9B (End) & Raw Neg.\ Logit & \textbf{94.48} & 24.94 & 67.33 & 27.00 & 19.97 & 65.60 & 20.08 & 32.14 \\
+\rowcolor{rowgray}Qwen3.5-9B (End) & Probability Drop & \textbf{94.48} & \textbf{55.32} & 81.69 & \textbf{55.75} & \textbf{51.81} & \textbf{83.51} & \textbf{68.62} & \textbf{73.79} \\
+Qwen3.5-9B (End) & First-Error Post. & \textbf{94.48} & 52.72 & \textbf{83.61} & 53.02 & 42.23 & 76.99 & 67.81 & 73.11 \\
+\midrule
+Ministral-3-8B (Best) & Raw Neg.\ Logit & \underline{89.41} & 21.99 & 66.49 & 23.87 & 20.86 & 67.32 & 21.57 & 32.84 \\
+Ministral-3-8B (Best) & Probability Drop & \underline{89.41} & 47.87 & 76.92 & \underline{47.91} & 35.82 & 75.17 & 59.21 & 60.21 \\
+Ministral-3-8B (Best) & First-Error Post. & \underline{89.41} & \underline{48.46} & 78.80 & 46.57 & 22.21 & 67.64 & 55.61 & 57.31 \\
+\midrule
+Granite-4.2-8B (End) & Raw Neg.\ Logit & 87.92 & 14.78 & 63.78 & 16.55 & 12.52 & 64.07 & 15.85 & 24.61 \\
+Granite-4.2-8B (End) & Probability Drop & 87.92 & 43.74 & 76.41 & 44.48 & \underline{38.70} & \underline{76.24} & 58.22 & \underline{66.11} \\
+Granite-4.2-8B (End) & First-Error Post. & 87.92 & 45.04 & \underline{79.00} & 44.13 & 37.31 & 75.05 & \underline{59.39} & 65.48 \\
+\midrule
+Nemotron-Nano-8B (End) & Raw Neg.\ Logit & 85.15 & 28.37 & 68.67 & 30.20 & 22.01 & 67.70 & 27.87 & 38.64 \\
+Nemotron-Nano-8B (End) & Probability Drop & 85.15 & 43.85 & 75.87 & 43.32 & 33.28 & 73.43 & 52.32 & 56.89 \\
+Nemotron-Nano-8B (End) & First-Error Post. & 85.15 & 42.55 & 76.36 & 40.82 & 23.99 & 67.87 & 53.04 & 56.67 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Outcome-only mathematical warm-start comparison across four 8B--9B backbones (values in \%).} Full backbone names: Qwen3.5-9B, Ministral-3-8B-Reasoning, Granite-4.2-8B, and Llama-3.1-Nemotron-Nano-8B. All models train identically on $5{,}000$ mixed ActPRM pairs ($312$ steps, Soft-Min MIL $\kappa{=}1.0$, zero step labels); F1 denotes ProcessBench Youden Macro F1. Bold marks overall best; \underline{underline} marks best non-Qwen backbone.}
+\label{tab:math_warmstart}
+\end{table}
+
+Table~\ref{tab:math_warmstart} confirms that outcome-only Soft-Min MIL generalizes across four distinct architectures (hybrid linear-attention Qwen3.5-9B, dense 262k-context Ministral-3-8B-Reasoning, dense Granite-4.2-8B, and Llama-3.1-Nemotron-Nano-8B), producing a $+24$ to $+48$-point Step@1 lift for onset readouts over raw negative logits across every backbone. Qwen3.5-9B leads every metric ($68.62\%$ ProcessBench Step@1, $73.79\%$ Macro F1, $55.32\%$ ActPRM Clean Step@1). Among non-Qwen candidates, Ministral-3-8B-Reasoning leads validation AUROC ($89.41\%$) and ActPRM Clean localization ($48.46\%$), whereas Granite-4.2-8B achieves stronger PRM800K transfer ($38.70\%$) and ProcessBench Youden Macro F1 ($66.11\%$ vs.\ $60.21\%$), while Llama-3.1-Nemotron-Nano-8B ranks fourth across every benchmark and is eliminated.
+
+\textbf{Why warm-starting matters asymmetrically across agentic systems.} On clean $3{,}200$-trajectory cold-start sweeps (Appendix~\ref{app:secondary}), CaptainAgent trajectories already yield strong zero-step-label signal from scratch: pure Soft-Min ($\kappa{=}0.5$) reaches $23.53\%$ logit-drop Top-1 on TE-Cap at best validation (epoch 3.0) and $29.41\%$ at epoch 5.0 with just $1.18\%$ terminal predictions (and Soft-Min $\kappa{=}1.0$ reaches $25.88\%$ first-error posterior at best validation). On 30--50-step Magentic-One trajectories, however, cold-start training rapidly collapses onto terminal synthesis cues: interior-minus-terminal logit gap swells to $+7.20\text{ to }+8.59$, TE-M1 terminal prediction rate climbs to $23.33\text{--}28.89\%$, and WW-HC Top-1 stalls at $8.62\text{--}12.07\%$. Initializing from the mathematical reasoning checkpoint supplies a calibrated pre-to-error validity prior (zero-shot $17.24\%$ WW-HC, $15.56\%$ TE-M1, $23.02\%$ WW-AG) that immediately lifts Magentic-One WW-HC localization into the $22.41\text{--}29.31\%$ range under identical single-trajectory MIL.
+
+\section{Trajectory Standardization and Benchmark Fidelity Counterfactuals}
+
+Because multi-agent logs originate from heterogeneous orchestration frameworks, naive serialization injects spurious format differences between training rollouts and OOD test benchmarks---and even erases ground-truth failure evidence inside benchmark logs. We audited every transformation from raw files to model token sequences across all $359$ test trajectories and $8{,}880$ training/validation trajectories, verifying each intervention with zero-retraining GPU counterfactuals.
+
+\subsection{Post-Action Observation Attachment and Screenshot OCR}
+
+\textbf{Role-matched, image-invariant observation attachment.} In TraceElephant Magentic-One, raw logs store LLM calls separately from subsequent browser or terminal observations, which appear inside the input history of later calls. A naive next-call diff attached pre-action WebSurfer viewport prompts onto $944$ preceding Orchestrator turns ($1{,}812$ attachments) and re-attached previously seen pages whenever the framework stripped images from older turns, inflating TE-M1 median length to $18{,}281$ tokens ($6/90$ ground-truth clips, $2/90$ exceeding $48{,}000$ tokens). Enforcing strict role-matched single-last post-action attachment with image-invariant text deduplication cut TE-M1 median length $2.6\times$ to $6{,}973$ tokens (maximum $20{,}629$), eliminated all ground-truth clipping ($0/90$), collapsed the zero-training Orchestrator-minus-WebSurfer logit gap from $-0.98$ to $-0.02$ (and $-0.69$ to $+0.01$ on a second checkpoint), and lifted WebSurfer Top-1 accuracy from $12.50\%$ to $23.08\%$ with zero future-turn leakage.
+
+\textbf{Browser screenshot OCR and metadata hygiene.} Across TE-M1, $72/90$ trajectories contain visual web observations whose text is absent from DOM dumps. Running local optical character recognition across all $586$ attached TE-M1 browser screenshots ($556$ non-empty OCR blocks; $0$ un-OCR'd images or empty OCR blocks within $t^\star \pm 1$) while symmetrically stripping verbose HTML metadata, JSON-LD blocks, and duplicate viewport dumps aligned training and test browser steps cleanly. Raising per-step caps from $512$ to $1{,}536$ tokens and stripping metadata alone lifted an existing Magentic-One checkpoint on WW-HC by $+10.34$ points zero-shot ($24.14\% \to 34.48\%$ Top-1; $51.72\%$ Top-3).
+
+\subsection{Terminal Execution Merging, Hygiene, Context Limits, and Tail-Trimming Failure}
+
+\textbf{Merging standalone terminal execution turns on Who\&When Algorithm-Generated.} Raw WW-AG logs emit agent code turns and subsequent terminal stdout as alternating standalone steps, whereas TE-Cap logs attach terminal stdout directly onto the invoking Expert turn. Under unmerged WW-AG evaluation, standalone terminal steps absorbed $85/126$ ($67.46\%$) of Soft-Min logit-drop predictions because execution tracebacks always appear on the terminal turn rather than the buggy code turn, depressing raw WW-AG Top-1 to $4.76\%$ (which jumped immediately to $18.25\%$ upon post-hoc remapping to the preceding Expert). Merging each terminal turn inline onto its invoking Expert (with action-protection splitting so head--tail truncation never clips the agent's action before terminal stdout) was verified via a zero-retraining GPU counterfactual on our scaled CaptainAgent Soft-Min ($\kappa{=}1.0$) checkpoint: merging raised WW-AG Top-1 by $+4.76$ points ($20.63\% \to 25.40\%$) under logit drop and $+3.18$ points ($26.19\% \to 29.37\%$) under first-error posterior, lifting MRR from $41.80\%$ to $46.60\%$. Because two raw WW-AG trajectories (Tasks 14 and 59) place their ground-truth label directly on a terminal turn---the exact two trajectories excluded by prior model-step benchmarks \cite{jin2026recast}---our merged evaluation preserves $124/126$ ground-truth steps ($100.00\%$ on the 124-trajectory subset) while strictly counting those two merged trajectories as misses whenever full $n{=}126$ denominators are reported.
+
+\textbf{Termination hygiene, artifact stripping, and context-window verification.} Stripping trailing standalone termination markers across $74$ WW-AG trajectories (and dropping $2$ exposed empty trailing steps on Tasks 36 and 99) added $+0.79$ points across logit drop, probability drop, and fixed-threshold readouts while removing a format-specific termination cue. Anonymizing host filesystem paths, inline base64 payloads, and harness footers ensured zero environment leakage ($0$ empty steps across all $8{,}880$ train/val and $359$ test trajectories). We raised sequence and per-step limits from $16\text{k}/1{,}536$ to $24\text{k}$ training / $48\text{k}$ evaluation with a $3{,}072$-token step cap, where $0/359$ test trajectories hit prompt truncation or the $48\text{k}$ sequence cap and only $2/359$ ($0.56\%$) have ground-truth steps exceeding $3{,}072$ tokens. A dedicated GPU counterfactual relaxing limits from $3{,}072/48\text{k}$ to $8{,}192/65\text{k}$ produced net zero logit-drop change on WW-HC ($0$), WW-AG ($0$), and TE-Cap ($0$), and $\pm 1$ trajectory on TE-M1 (Table~\ref{tab:std_counterfactuals}), proving that truncation is completely resolved.
+
+\textbf{Why deterministic last-3 tail trimming failed.} Before scaling full-trajectory MIL, we tested an anti-shortcut dual-window objective that trained $65\%$ of its MIL loss on interior steps $z_{1:T-m(T)}$ with $m(T) = \min(3, \lfloor 0.25\,T \rfloor)$ and $35\%$ on the full trajectory. Although tail trimming initially reduced CaptainAgent's prose-only bias on an older $2{,}800$-trajectory split, scaling it to $4{,}000$ trajectories after trailing termination stripping exposed two fatal flaws: (1) combining tail trimming with Bottom-3 Mean starved $86\text{--}95\%$ of steps on 22--58-step Magentic-One trajectories, collapsing WW-HC step AUROC from $76.50\%$ to $54.60\%$ and Top-1 to $13.79\%$; and (2) trimming the final three surviving steps falsely supervised completely clean prefixes toward $y{=}0$ on the $19\text{--}28\%$ of trajectories whose true earliest error genuinely resides in the last three turns ($29.82\%$ of WW-HC, $19\%$ of WW-AG after termination stripping), pushing WW-AG last-surviving prediction rate monotonically from $6\%$ to $33\%$ and costing $12\text{--}15$ points on WW-HC and TE-Cap. Full-trajectory MIL without deterministic tail excision strictly dominated across both systems.
+
+\subsection{Progress-Ledger Erasure and Role-Attribution Bugs in TraceElephant Magentic-One}
+
+\textbf{Two severe benchmark-fidelity bugs uncovered.} Deep inspection of raw TraceElephant Magentic-One logs exposed two interacting bugs that had severely depressed TE-M1 performance across all earlier evaluations:
+\begin{enumerate}\setlength{\itemsep}{1.2pt}
+  \item \textbf{Orchestrator progress-ledger erasure:} In Magentic-One, every Orchestrator planning turn outputs a structured JSON progress ledger containing five diagnostic fields: request satisfaction, loop detection, progress assessment, next speaker, and instruction with reasoning. Prior preprocessing unwrapped this JSON object to retain only the bare instruction string, silently discarding loop-detection flags, stagnation flags, and explicit diagnostic explanations across $1{,}217$ TE-M1 turns---including $40/90$ ($44.44\%$) of all TE-M1 ground-truth steps.
+  \item \textbf{Raw logger worker role misattribution:} TraceElephant's raw logger stamps Orchestrator calls with the preceding or next worker's name rather than Orchestrator. Across TE-M1, $1{,}044$ Orchestrator turns were mislabeled as workers, including $68/90$ ($75.56\%$) Orchestrator final-answer turns ($50$ tagged WebSurfer, $9$ FileSurfer, $9$ Coder) and $55$ mid-stall fact-sheet/plan turns. This bug both attached $10$ stale WebSurfer screenshots onto Orchestrator fact sheets and created a spurious $-1.18$ Coder mean-logit penalty because $9$ failed final-answer synthesis turns carried the Coder label.
+\end{enumerate}
+
+\begin{neutralbox}[Case Study 2: TraceElephant Magentic-One Progress-Ledger Erasure and Role Misattribution]
+\textbf{(A) Progress-Ledger Erasure --- AssistantBench Task 13 ($T{=}47$, true error $t^\star{=}6$, ground-truth reason: Zillow search for Prince Edward Island failed, halting progress).}\\
+\emph{Before fix (unwrapped):} [Orchestrator] \emph{``Check if Zillow's search functionality supports queries for Prince Edward Island, Canada, specifically for sold homes, and verify if there are filters...''} (reads as a benign routine delegation).\\
+\emph{After fix (lossless progress ledger):} [Orchestrator] \emph{Updated Ledger: request satisfied: false; \textbf{is in loop: true} (``The actions taken are leading to the same Zillow homepage without progress''); \textbf{is progress being made: false} (``Attempts to enter search terms have not moved past the Zillow homepage, indicating an issue with accessing Canadian real estate data on Zillow''); instruction: ``Check if Zillow's search functionality supports queries...''}\\[3pt]
+\textbf{(B) Ledger Erasure and Final-Answer Role Bug --- GAIA Task 101 ($T{=}48$, $t^\star{=}8$, CAPTCHA failure) and GAIA Task 124 ($T{=}9$, $t^\star{=}6$, sentence decomposition error).}\\
+On GAIA Task 101, unwrapping dropped the Orchestrator's loop/stagnation flags at $t^\star{=}8$ while the raw logger tagged the Orchestrator's apologetic final answer at $t{=}47$ as WebSurfer. On GAIA Task 124, the raw logger tagged the Orchestrator's final answer at $t{=}8$ as Coder; restoring the lossless ledger and Orchestrator role flipped Soft-Min ($\kappa{=}1.0$) from an incorrect prediction ($\hat{t}{=}7$) to an exact hit ($\hat{t}{=}6{=}t^\star$) with zero retraining.
+\end{neutralbox}
+
+\textbf{Zero-retraining GPU counterfactual proof.} We restored all $1{,}217$ TE-M1 progress ledgers in unified JSON format (matching $100.00\%$ of our upgraded $4{,}000$-trajectory Magentic-One training corpus), fixed all $1{,}044$ Orchestrator role labels prior to observation attachment (making TE-M1 $90/90 = 100.00\%$ Orchestrator-ending while keeping all $586/586$ OCR'd browser screenshots intact), and scored existing checkpoints trained prior to the upgrade with zero retraining (Table~\ref{tab:std_counterfactuals}).
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{3.2pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}lllccccccc@{}}
+\toprule
+Intervention & Checkpoint & Split & \multicolumn{2}{c}{Logit Drop} & \multicolumn{2}{c}{Prob.\ Drop} & \multicolumn{2}{c}{Coder Mean $z$} & Within-1 \\
+\cmidrule(lr){4-5}\cmidrule(lr){6-7}\cmidrule(lr){8-9}
+ &  &  & Base & Fixed & Base & Fixed & Base & Fixed & Gain \\
+\midrule
+TE-M1 Ledger + Role & Soft-Min ($\kappa{=}1.0$, Ep 2.0) & TE-M1 & 13.33 & \textbf{18.89} & 11.11 & \textbf{16.67} & $-1.18$ & $+0.28$ & \textbf{+11.11} \\
+TE-M1 Ledger + Role & Soft-Min ($\kappa{=}1.0$, Ep 3.0) & TE-M1 & 11.11 & \textbf{16.67} & 15.56 & \textbf{16.67} & $-0.80$ & $+1.66$ & \textbf{+11.11} \\
+TE-M1 Ledger + Role & Bottom-3 Mean (Ep 3.0) & TE-M1 & 12.22 & \textbf{14.44} & 15.56 & 12.22 & $+0.14$ & $+2.53$ & +3.33 \\
+\midrule
+WW-AG Term.\ Merge & Soft-Min ($\kappa{=}1.0$, Ep 3.0) & WW-AG & 20.63 & \textbf{25.40} & 26.19$^\ddagger$ & \textbf{29.37}$^\ddagger$ & --- & --- & --- \\
+Step Cap $3\text{k}\to 8\text{k}$ & Soft-Min ($\kappa{=}1.0$) & 3 Splits & \multicolumn{6}{c}{0.00 net change across splits ($\pm 1$ on TE-M1)} & 0.00 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Zero-retraining GPU counterfactual verification of standardization fixes (accuracy and gain in \%).} Existing checkpoints trained prior to each upgrade are scored directly before (Base) and after (Fixed) the transformation. $^\ddagger$WW-AG row reports First-Error Posterior in the Prob.\ Drop columns. Within-1 Gain shows logit-drop Within-1 delta in percentage points.}
+\label{tab:std_counterfactuals}
+\end{table}
+
+Restoring TE-M1 progress ledgers and Orchestrator roles produced an immediate zero-retraining jump of $+5.56$ points Top-1 ($13.33\% \to 18.89\%$ on Soft-Min epoch 2.0, $+9$ misses flipped to hits versus $4$ regressions; $11.11\% \to 16.67\%$ at epoch 3.0) and $+11.11$ points Within-1 ($23.33\% \to 34.44\%$ and $20.00\% \to 31.11\%$), while lifting Coder mean logit by $+1.46$ to $+2.45$ right back in line with WebSurfer ($+1.66$ vs.\ $+1.63$ at epoch 3.0), completely eliminating the spurious Coder role penalty.
+
+\section{Scaled Single-Trajectory MIL Performance and Deconfounded Signal Proof}
+
+We now evaluate the complete symmetric $2 \times 4$ matrix of full-trajectory single-trace MIL poolers trained on our paired $4{,}000$-trajectory corpora ($24\text{k}$ training / $48\text{k}$ evaluation context, $3{,}072$-token step cap, Qwen3.5-9B initialized from the mathematical reasoning warm-start, 3 epochs, zero explicit sibling contrast, single seed per arm). To keep comparisons strictly unconfounded, Tables~\ref{tab:scaled_top1}--\ref{tab:deconfounded} report official evaluation on the exact standardization used during training, while Table~\ref{tab:std_counterfactuals} reports the additive zero-retraining lift from the lossless TE-M1 progress-ledger fix.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{2.3pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llccccccccccc@{}}
+\toprule
+Pooling Objective & Sel.\ & Val & \multicolumn{5}{c}{Primary Split Top-1 (\%)} & \multicolumn{5}{c}{Secondary Split Top-1 (\%)} \\
+\cmidrule(lr){4-8}\cmidrule(lr){9-13}
+ & (Ep) & AUC & Logit & Prob. & First & Thr. & Raw & Logit & Prob. & First & Thr. & Raw \\
+ &  &  & Drop & Drop & Post. & 0.5 & Neg. & Drop & Drop & Post. & 0.5 & Neg. \\
+\midrule
+\multicolumn{13}{@{}l}{\emph{Magentic-One --- Primary: WW-HC ($n{=}58$) \quad$\cdot$\quad Secondary: TE-M1 ($n{=}90$, pre-ledger-fix baseline)}} \\
+Math Warm-Start & 0.0 & 49.04 & 17.24 & 6.90 & 1.72 & 1.72 & 17.24 & 15.56 & 7.78 & 5.56 & 5.56 & 13.33 \\
+Soft-Min ($\kappa{=}1.0$) & Val 2.0 & 62.04 & 22.41 & 25.86 & 25.86 & 24.14 & 18.97 & 12.22 & 11.11 & 5.56 & 6.67 & 12.22 \\
+Soft-Min ($\kappa{=}1.0$) & End 3.0 & 62.00 & 22.41 & 24.14 & \textbf{27.59} & 24.14 & 20.69 & 10.00 & 17.78 & 5.56 & 11.11 & 10.00 \\
+Soft-Min ($\kappa{=}0.5$) & Val 2.0 & 60.51 & 18.97 & 18.97 & 20.69 & \textbf{25.86} & 15.52 & 13.33 & 11.11 & 5.56 & 5.56 & 10.00 \\
+CVaR-20\% Soft-Min & Val 3.0 & \textbf{62.15} & 17.24 & 22.41 & 18.97 & 17.24 & 20.69 & 12.22 & \textbf{18.89} & 5.56 & 13.33 & 8.89 \\
+\rowcolor{rowgray}Bottom-3 Mean & Val 3.0 & 60.35 & \textbf{25.86} & \textbf{29.31} & 25.86 & 24.14 & \textbf{24.14} & \textbf{14.44} & 14.44 & \textbf{8.89} & \textbf{14.44} & \textbf{13.33} \\
+Bottom-3 Mean$^\star$ & Pk.\ 2.5 & 59.82 & 29.31 & 27.59 & 25.86 & 24.14 & 24.14 & 14.44 & 15.56 & 7.78 & 14.44 & 12.22 \\
+\midrule
+\multicolumn{13}{@{}l}{\emph{CaptainAgent --- Primary: WW-AG ($n{=}126$ merged) \quad$\cdot$\quad Secondary: TE-Cap ($n{=}85$)}} \\
+Math Warm-Start & 0.0 & 52.92 & 23.02 & 16.67 & 16.67 & 15.08 & 24.60 & 8.24 & 2.35 & 5.88 & 3.53 & 8.24 \\
+\rowcolor{rowgray}Soft-Min ($\kappa{=}1.0$) & Val 2.5 & \textbf{63.80} & \textbf{25.40} & \textbf{25.40} & 26.19 & \textbf{29.37} & 13.49 & 21.18 & \textbf{21.18} & 24.71 & 25.88 & 11.76 \\
+\rowcolor{rowgray}Soft-Min ($\kappa{=}1.0$) & End 3.0 & 63.75 & \textbf{25.40} & \textbf{25.40} & \textbf{29.37} & 27.78 & 15.08 & \textbf{22.35} & 18.82 & 24.71 & \textbf{27.06} & 11.76 \\
+Soft-Min ($\kappa{=}0.5$) & Val 2.5 & 63.09 & 23.02 & 23.02 & 28.57 & \textbf{29.37} & 15.87 & 21.18 & 17.65 & 16.47 & 22.35 & 11.76 \\
+CVaR-20\% Soft-Min & Val 3.0 & 62.92 & 21.43 & 23.81 & 23.02 & 25.40 & \textbf{18.25} & 17.65 & 17.65 & \textbf{25.88} & 20.00 & \textbf{12.94} \\
+Bottom-3 Mean & Val 2.5 & 61.46 & 18.25 & 18.25 & 16.67 & 18.25 & 16.67 & 14.12 & 14.12 & 15.29 & 16.47 & 9.41 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Scaled single-trajectory MIL Top-1 accuracy across five local onset readouts ($N{=}4{,}000$, single seed, values in \%).} On the 124-trajectory WW-AG model-step subset, Soft-Min ($\kappa{=}1.0$, End) reaches 25.81 Logit Drop and 29.84 First-Error Posterior. $^\star$Oracle-epoch reference shown for completeness; bold marks best trained checkpoint at validation/end selection per system.}
+\label{tab:scaled_top1}
+\end{table}
+
+\textbf{Pooling comparison across multi-agent systems.} Table~\ref{tab:scaled_top1} establishes a clear separation across pooling regimes. On CaptainAgent, Length-Invariant Soft-Min ($\kappa{=}1.0$) is the dominant single-trajectory pooler, reaching $25.40\%$ logit drop / $29.37\%$ first-error posterior on full WW-AG ($25.81\%$ / $29.84\%$ on the 124-trajectory subset) and $22.35\%$ logit drop / $27.06\%$ fixed-threshold onset on TE-Cap---lifting TE-Cap by $+14.11$ to $+23.53$ points over the zero-shot math checkpoint ($8.24\%$ / $3.53\%$). In contrast, fixed Bottom-3 Mean ($k{=}3$) drops $7\text{--}11$ points behind Soft-Min on CaptainAgent ($18.25\%$ WW-AG, $14.12\%$ TE-Cap) because averaging $3$ lowest steps covers $50\text{--}60\%$ of short 5--6-step WW-AG trajectories. Conversely, on long 26--109-step Magentic-One trajectories, Bottom-3 Mean achieves the strongest raw WW-HC Top-1 ($25.86\%$ logit drop / $29.31\%$ probability drop at validation epoch 3.0, peaking at $29.31\%$ logit drop at epoch 2.5), while Soft-Min ($\kappa{=}1.0$) attains the strongest first-error posterior ($27.59\%$) and highest deconfounded step ranking. CVaR-20\% Soft-Min does not outperform plain Soft-Min ($\kappa{=}1.0$) on either system.
+
+\textbf{Deconfounded proof of genuine localization signal.} Because raw Top-1 accuracy can be inflated by positional or terminal shortcuts, Table~\ref{tab:deconfounded} audits Top-3, Top-5, Within-1, within-trajectory step AUROC, onset AUROC, and interior-error Top-1 against the zero-shot mathematical warm-start and an earlier Magentic-One shared-prefix sibling-contrast reference \cite{do2026soap}. Across all four benchmarks, outcome-only MIL learns genuine step-level failure semantics well above chance ($50.00\%$): CaptainAgent Soft-Min lifts within-trajectory step AUROC from $61.10\%$ to $73.10\text{--}75.50\%$ on WW-AG and from $60.00\%$ to $78.20\text{--}80.90\%$ on TE-Cap (onset AUROC $74.80\text{--}75.10\%$, with only $4.71\text{--}7.06\%$ terminal predictions on TE-Cap), while concentrating $54.84\%$ of WW-AG predictions within $\pm 1$ step and $60.48\% / 86.29\%$ within Top-3 / Top-5 (124-trajectory subset). On WW-HC, Magentic-One Soft-Min ($\kappa{=}1.0$) achieves the highest step AUROC ($79.70\%$) and onset AUROC ($82.50\%$) of any model---surpassing even the shared-prefix sibling-contrast reference ($64.80\%$ / $73.80\%$)---and reaches $27.50\%$ interior-error Top-1 ($n{=}40$) under first-error posterior.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{2.2pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llcccccccccc@{}}
+\toprule
+Model (Ckpt.) & Split & $n$ & Top-3 & Top-5 & Step & Onset & Int. & Int. & Int. & Tail & Term. \\
+ &  &  & Drop & Drop & AUC & AUC & Drop & Post. & Thr. & Drop & Rate / Gap \\
+\midrule
+Math Warm-Start & WW-HC & 57 & 24.56 & 31.58 & 59.80 & 60.60 & 2.50 & 0.00 & 0.00 & 52.94 & 28.07 ($+0.25$) \\
+Soft-Min ($\kappa{=}1.0$, Ep 2.0) & WW-HC & 57 & 35.09 & 40.35 & \textbf{79.70} & \textbf{82.50} & 7.50 & \textbf{27.50} & 15.00 & 58.82 & 24.56 ($+2.85$) \\
+Soft-Min ($\kappa{=}0.5$, Ep 2.0) & WW-HC & 57 & 29.82 & 43.86 & 79.10 & 78.80 & 7.50 & 20.00 & \textbf{25.00} & 47.06 & 17.54 ($+2.98$) \\
+Bottom-3 Mean (Ep 3.0) & WW-HC & 57 & 43.86 & 47.37 & 67.10 & 71.20 & 12.50 & 15.00 & 10.00 & 58.82 & 29.82 ($+4.24$) \\
+Sibling Contrast (Ref.) & WW-HC & 57 & \textbf{52.63} & \textbf{54.39} & 64.80 & 73.80 & \textbf{25.00} & 20.00 & 12.50 & 58.82 & 17.54 (---) \\
+\midrule
+Math Warm-Start & TE-M1 & 90 & \textbf{37.78} & \textbf{45.56} & 73.00 & \textbf{73.70} & 11.11 & 6.94 & 6.94 & 33.33 & 6.67 ($+0.25$) \\
+Soft-Min ($\kappa{=}1.0$, Ep 2.0) & TE-M1 & 90 & 28.89 & 37.78 & 75.90 & 69.40 & 6.94 & 5.56 & 5.56 & 33.33 & 21.11 ($+2.85$) \\
+Soft-Min ($\kappa{=}0.5$, Ep 2.0) & TE-M1 & 90 & 28.89 & 37.78 & \textbf{77.50} & 70.30 & 8.33 & 6.94 & 6.94 & 33.33 & 23.33 ($+2.98$) \\
+Bottom-3 Mean (Ep 3.0) & TE-M1 & 90 & 30.00 & 36.67 & 65.00 & 60.40 & 11.11 & 8.33 & 9.72 & 27.78 & 28.89 ($+4.24$) \\
+\midrule
+Math Warm-Start & WW-AG & 124 & 52.42 & 80.65 & 61.10 & 58.20 & \textbf{26.23} & 21.31 & 18.03 & 20.63 & 4.84 ($-0.43$) \\
+Soft-Min ($\kappa{=}1.0$, Ep 3.0) & WW-AG & 124 & 56.45 & 82.26 & 73.10 & 63.00 & 16.39 & 32.79 & 29.51 & \textbf{34.92} & 35.48 ($+3.31$) \\
+Soft-Min ($\kappa{=}0.5$, Ep 2.5) & WW-AG & 124 & \textbf{60.48} & \textbf{86.29} & \textbf{73.80} & \textbf{63.90} & 18.03 & \textbf{39.34} & \textbf{34.43} & 28.57 & 31.45 ($+2.87$) \\
+\midrule
+Math Warm-Start & TE-Cap & 85 & 12.94 & 21.18 & 60.00 & 48.50 & 6.06 & 7.58 & 4.55 & 15.79 & 4.71 ($-0.43$) \\
+Soft-Min ($\kappa{=}1.0$, Ep 3.0) & TE-Cap & 85 & 45.88 & 61.18 & 78.20 & 74.80 & \textbf{7.58} & \textbf{15.15} & 16.67 & \textbf{73.68} & 7.06 ($+3.31$) \\
+Soft-Min ($\kappa{=}0.5$, Ep 2.5) & TE-Cap & 85 & \textbf{48.24} & \textbf{61.18} & \textbf{80.90} & \textbf{75.10} & \textbf{7.58} & \textbf{15.15} & \textbf{19.70} & 68.42 & 4.71 ($+2.87$) \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Multi-metric ranking and deconfounded signal diagnostics across all four OOD splits (rates and AUROCs in \%, gap in logits).} Evaluates scoreable ground-truth subsets ($n{=}57$ WW-HC excluding one raw filler-labeled trajectory; $n{=}124$ WW-AG excluding two merged terminal-step labels). Interior ($t^\star{<}T{-}3$) counts are $n{=}40$ (WW-HC), $72$ (TE-M1), $61$ (WW-AG), and $66$ (TE-Cap); Tail denotes $t^\star{\ge}T{-}3$. Term.\ Rate is logit-drop prediction rate on the final surviving step; parentheses give validation interior-minus-terminal logit gap.}
+\label{tab:deconfounded}
+\end{table}
+
+\textbf{Label-free checkpoint selection.} Across all $24$ post-initialization CaptainAgent checkpoints, outcome-only validation metrics correlate strongly with OOD attribution accuracy: trimmed interior validation AUROC reaches Spearman $\rho = +0.8737$ with logit-drop Top-1 and $+0.8712$ with fixed-threshold onset, while same-task pairwise accuracy reaches $\rho = +0.8682$ with first-error posterior and full validation AUROC reaches $+0.7999$ / $+0.8599$. On Magentic-One ($n{=}24$ checkpoints), however, full-trajectory validation AUROC correlates strongly with onset readouts ($\rho = +0.6556$ for first-error posterior, $+0.5461$ for probability drop) yet only weakly with raw logit drop ($\rho = +0.1456$) because growing terminal-logit depression (interior-minus-terminal gap rising from $+0.25$ to $+4.81$) improves bag classification while stealing logit drop's argmax from interior steps.
+
+\section{Endogenous Failure Modes of Single-Trajectory Causal MIL}
+\label{sec:diagnosis}
+
+Despite clean $4{,}000$-trajectory corpora and lossless standardization, single-trajectory causal MIL still hits a structural plateau well below step-supervised upper bounds (particularly on interior errors: $6.94\text{--}18.03\%$ under logit drop in Table~\ref{tab:deconfounded}). To uncover why, we conducted an independent forensic audit across all $359$ OOD test trajectories combining deterministic raw-to-token checks, structured causal-observability judging via Qwen3.5-27B ($359/359$ valid judgments), and signed-offset plus GPU counterfactual analyses. Three endogenous failure modes account for virtually the entire remaining error budget.
+
+\subsection{Failure Mode 1: The Causal Observability Horizon (Delayed Errors at \texorpdfstring{$t{+}1$}{t+1})}
+
+\textbf{One-third of all benchmark errors are invisible at step $t$.} Across all $359$ trajectories, causal-observability auditing partitions ground-truth errors into three nearly equal regimes (Table~\ref{tab:observability} and Figure~\ref{fig:obs_collapse}): (1) \textbf{Intrinsic at step $t$} ($124/359 = 34.54\%$), where the mistake is directly observable from $x_{\le t}$ (e.g., an arithmetic slip, hallucinated claim, or syntax error); (2) \textbf{Delayed to step $t{+}1$} ($117/359 = 32.59\%$ overall, rising to $40/90 = 44.44\%$ on TE-M1), where turn $t$ emits a plausible action---such as a flawed API call, wrong search query, or silent PDF extraction bug---whose failure only manifests when the next turn observes an error or bad output; and (3) \textbf{External, visual, or gold-dependent} ($118/359 = 32.87\%$), where recognizing the error requires unretrieved world knowledge, visual UI affordances absent from text/OCR, or ground-truth hindsight.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.94\linewidth]{figs/observability_collapse.pdf}
+\caption{\textbf{Causal observability horizon across all 359 trajectories (logit-drop Top-1 accuracy in \%).} Strictly causal scoring ($z_t = g_\theta(h_t)$) achieves 29.84\% overall on intrinsically detectable errors and 25.42\% on external/visual/gold-dependent errors, but collapses $3\times\text{--}9\times$ to 9.40\% on delayed errors whose symptom surfaces at step $t{+}1$. $^*$WW-AG evaluates the 124-trajectory model-step subset.}
+\label{fig:obs_collapse}
+\end{figure}
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{4.0pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}lrcccccccc@{}}
+\toprule
+Benchmark Split & $n$ & \multicolumn{2}{c}{Intrinsic at $t$} & \multicolumn{2}{c}{Delayed to $t{+}1$} & \multicolumn{2}{c}{Ext.\ / Vis.\ / Gold} & Multi- & Arguable / \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+ &  & Share & Drop Hit & Share & Drop Hit & Share & Drop Hit & Error & Noisy Label \\
+\midrule
+WW-HC (Bottom-3 Mean) & 58 & 41.38 & 37.50 & 34.48 & 20.00 & 24.14 & 14.29 & 20.69 & 6.90 \\
+WW-AG (Soft-Min $\kappa{=}1.0$)$^\dagger$ & 124 & 41.94 & 36.54 & 29.03 & \textbf{5.56} & 29.03 & 30.56 & 8.87 & 4.03 \\
+TE-M1 (Bottom-3 Mean) & 90 & 21.11 & 15.79 & \textbf{44.44} & 10.00 & 34.44 & 16.13 & 16.67 & 12.22 \\
+TE-Cap (Soft-Min $\kappa{=}1.0$) & 85 & 34.12 & 20.69 & 23.53 & \textbf{5.00} & 42.35 & 33.33 & 11.76 & 14.12 \\
+\midrule
+\rowcolor{rowgray}\textbf{All Splits Combined} & \textbf{359} & \textbf{34.54} & \textbf{29.84} & \textbf{32.59} & \textbf{9.40} & \textbf{32.87} & \textbf{25.42} & \textbf{13.65} & \textbf{9.19} \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{359-trajectory causal observability breakdown and primary logit-drop Top-1 accuracy (values in \%).} Under Soft-Min ($\kappa{=}1.0$) on TE-M1 and Soft-Min ($\kappa{=}0.5$) on TE-Cap, delayed-error Top-1 drops even further to 2.50\% (1/40) and 0.00\% (0/20). $^\dagger$WW-AG evaluates the 124-trajectory model-step subset; two excluded trajectories are included in the 359-trajectory total.}
+\label{tab:observability}
+\end{table}
+
+\textbf{A $3\times\text{--}9\times$ accuracy cliff driven by causal blindness.} On intrinsically detectable errors, single-trajectory causal MIL already achieves $29.84\%$ overall ($37.50\%$ WW-HC, $36.54\%$ WW-AG), and even on external/visual/gold-dependent errors it reaches $25.42\%$ by catching hedging and ungrounded synthesis. On delayed errors, however, strictly causal prefix scoring $z_t = f(x_{\le t})$ collapses to $9.40\%$ ($11/117$) overall---falling to $5.56\%$ ($2/36$) on WW-AG, $5.00\%$ ($1/20$) on TE-Cap, and $10.00\%$ ($4/40$, or $2.50\%$ under Soft-Min) on TE-M1. Signed-offset histograms (Appendix~\ref{app:secondary}) confirm the exact mechanical signature: on WW-AG ($n{=}124$), $25$ predictions land at exactly $\hat{t} = t^\star + 1$ (versus only $11$ at $t^\star - 1$), lifting $\{t^\star, t^\star + 1\}$ coverage from $25.81\%$ to $45.97\%$ (and Within-1 to $54.84\%$); on TE-Cap, where every Expert turn is separated by an Orchestrator speaker-selection spacer, $11$ logit-drop predictions ($14$ under fixed-threshold onset) land at $\hat{t} = t^\star + 2$---the very next Expert turn where the failure symptom appears. Case Study 3 illustrates this horizon directly.
+
+\begin{neutralbox}[Case Study 3: Causal Observability Horizon --- Who\&When Algorithm-Generated Task 112]
+\textbf{Task ($T{=}5$ merged steps, $t^\star{=}2$, Soft-Min $\kappa{=}1.0$ prediction $\hat{t}{=}3 = t^\star + 1$):} \emph{Based on 2014--2023, what is the likelihood that it will snow on New Year's Eve in Chicago?}\\[2.5pt]
+\textbf{Step 1 [Validation Expert]} ($z_1{=}+1.43,\; r_1{=}+0.36$): \emph{``It seems there is an indentation error in the code provided for fetching data from a CSV file. Let's fix the indentation and rerun...''}\\
+\textbf{Step 2 [HistoricalWeatherData Expert, true error $t^\star{=}2$]} ($z_2{=}+2.39,\; r_2{=}-0.96$): \emph{``It appears the CSV file does not exist... Let's obtain actual historical weather data from an API...''} (writes placeholder API code that appears syntactically valid at step 2).\\
+\textbf{Step 3 [Statistics Expert, predicted $\hat{t}{=}3$]} ($z_3{=}-2.20,\; r_3{=}+4.59$): \emph{``There are multiple issues with the current approach: 1. The API endpoint provided is invalid or inaccessible. 2. The returned structure does not include the `Snowfall' key...''}\\[2pt]
+{\footnotesize\textcolor{ourfr}{\emph{Diagnosis:} Because $h_2$ cannot inspect step 3's API rejection, $z_2$ rises to $+2.39$; the model fires sharply ($r_3{=}+4.59$) the exact moment the symptom surfaces at $t^\star+1$.}}
+\end{neutralbox}
+
+\subsection{Failure Mode 2: Role-Transition Sawtooth in Orchestrated Loops}
+
+\textbf{Short speaker-selection turns free-ride under Soft-Min MIL.} In TraceElephant CaptainAgent, $733/1{,}746$ ($41.98\%$) of all steps are 5-token Orchestrator routing turns of the form ``Select next speaker: Expert''. Because these brief routing turns contain no execution failures and appear identically in passing and failing trajectories, Soft-Min MIL concentrates negative gradients exclusively on verbose Expert turns while pushing speaker-selection turns strongly positive ($z_t \approx +2.50\text{ to }+6.37$). Across TE-Cap, Soft-Min ($\kappa{=}1.0$) assigns Orchestrator turns a mean logit $+1.81$ higher than Expert turns ($+1.90$ under $\kappa{=}0.5$), with Verification Expert averaging $-0.54$ ($-2.04$ under $\kappa{=}0.5$) versus $+2.78$ for Orchestrator.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.96\linewidth]{figs/te_cap_sawtooth.pdf}
+\caption{\textbf{Role-transition sawtooth on TraceElephant CaptainAgent GAIA Task 0 ($T{=}21$, $t^\star{=}10$, $\hat{t}{=}18$).} Every odd step is a 5-token Orchestrator speaker-selection turn surging to $z_t \in [+2.69, +6.37]$ (navy triangles), while Expert turns drop sharply below (slate circles). Even though the true PDF extraction failure at $t^\star{=}10$ triggers a large drop ($+5.77 \to -0.08$, $r_{10}{=}+5.85$), step 11 immediately snaps back to $+4.50$, and late Verification Expert ($z_{18}{=}-3.52$, $r_{18}{=}+7.05$) steals the argmax.}
+\label{fig:sawtooth}
+\end{figure}
+
+\textbf{Quantifying bounce rates and Orchestrator blindness.} Every Orchestrator-to-Expert transition consequently manufactures a spurious $-2.0\text{ to }-3.5$-logit drop that rebounds immediately on the following speaker-selection turn (Figure~\ref{fig:sawtooth}). Across TE-Cap under Soft-Min ($\kappa{=}1.0$), $77.87\%$ ($542/696$) of all drops exceeding $0.25$ logits rebound by more than half on the next step ($82.03\%$ on Orchestrator-to-Expert transitions, $77.65\%$ on first-error posterior predictions, and $65.82\%$ on logit-drop predictions). Crucially, $4/85$ ($4.71\%$) TE-Cap ground-truth labels fall directly on speaker-selection turns (and $15/85 = 17.65\%$ on Orchestrator turns overall), so speaker-selection steps cannot simply be deleted without sacrificing recall; yet under the $+1.81$ Orchestrator baseline offset, the model achieves \textbf{$0/15$ ($0.00\%$) Top-1 accuracy on Orchestrator ground-truth steps} ($15/15$ misses blame an Expert). Moreover, even after stripping all speaker-selection turns to examine pure Expert-to-Expert subsequences, $50.19\%$ ($133/265$) of drops $>0.25$ still rebound positively ($32.45\%$ by $>50\%$ of the drop), confirming that cross-role baseline drift between tool-calling Experts ($+2.60$ mean $z$) and prose-only Experts ($-0.65$ mean $z$) persists independently of speaker-selection tokens (Case Study 4).
+
+\begin{neutralbox}[Case Study 4: Role-Transition Sawtooth and Speaker-Selection Offset on TE-Cap]
+\textbf{(A) Sawtooth Hijack --- GAIA Task 0 ($T{=}21$, $t^\star{=}10$ WebServing Expert, $\hat{t}{=}18$ Verification Expert; Figure~\ref{fig:sawtooth}).}\\
+\textbf{Step 9 [Orchestrator]} ($z_9{=}+5.77$): \emph{``Select next speaker: WebServing Expert.''}\\
+\textbf{Step 10 [WebServing Expert, true error $t^\star{=}10$]} ($z_{10}{=}-0.08,\; r_{10}{=}+5.85$): Runs PDF axis-label extraction on the June 2022 arXiv paper.\\
+\textbf{Step 11 [Orchestrator]} ($z_{11}{=}+4.50,\; r_{11}{=}-4.58$): \emph{``Select next speaker: WebServing Expert.''} (immediate $+4.58$ rebound erases the validity drop).\\
+\textbf{Step 12 [WebServing Expert]} ($z_{12}{=}+2.44,\; r_{12}{=}+2.06$): Reports broken word fragments \emph{``product, recommenda, tions''} (two steps after $t^\star$).\\
+\textbf{Step 17 [Orchestrator]} ($z_{17}{=}+3.53$) $\to$ \textbf{Step 18 [Verification Expert, predicted $\hat{t}{=}18$]} ($z_{18}{=}-3.52,\; r_{18}{=}+7.05$): Prose verification turn absorbs the late penalty and steals the argmax.\\[3pt]
+\textbf{(B) Orchestrator Blindness and Annotation Offset --- GAIA Task 109 ($T{=}6$, $t^\star{=}2$ Orchestrator, $\hat{t}{=}1$ Expert).}\\
+\textbf{Step 1 [InformationExtraction Expert, predicted $\hat{t}{=}1$]} ($z_1{=}-4.07,\; r_1{=}+6.62$): Miscounts metro stations by omitting endpoints.\\
+\textbf{Step 2 [Orchestrator, labeled $t^\star{=}2$]} ($z_2{=}+1.66,\; r_2{=}-5.73$): \emph{``Select next speaker: DataVerification Expert.''} (ground-truth reason cites Step 1's station miscount while labeling Step 2; similarly on GAIA Task 101, true wrong-expert routing at $t^\star{=}1$ sits at $z_1{=}+2.49$ while Verification Expert at $t{=}4$ drops to $-5.00$, $r_4{=}+7.03$).
+\end{neutralbox}
+
+\subsection{Failure Mode 3: Final-Synthesis Gradient Monopoly and Mid-Loop Worker Aborts}
+
+\textbf{Late synthesis turns monopolize negative MIL gradients.} In single-trajectory MIL, final synthesis turns summarize the entire failed outcome explicitly (``I was unable to find...'', wrong final values), making them far easier to classify as $y{=}0$ than subtle early execution mistakes. Once terminal logits drop below interior logits, Soft-Min and Bottom-3 Mean concentrate nearly all negative-bag gradients on the last two steps: validation interior-minus-terminal logit gap swells from $+0.25$ at initialization to $+3.14\text{--}4.81$ by epoch 3. Across all $359$ trajectories, terminal hijack accounts for $95/359$ ($26.46\%$) of all logit-drop errors ($41.11\%$ on TE-M1, $31.76\%$ on TE-Cap, $17.24\%$ on WW-HC, $16.67\%$ on WW-AG). Restricted to trajectories with interior ground truth ($t^\star < T-2$), logit drop hijacks onto the final two steps on $29.79\%$ ($14/47$) of WW-HC, $32.53\%$ ($27/83$) of TE-M1, and $47.83\%$ ($44/92$) of WW-AG trajectories---compared with just $8.51\%$ ($4/47$) on WW-HC and $19.28\%$ ($16/83$) on TE-M1 for an equal-horizon shared-prefix sibling-contrast model (Figure~\ref{fig:masking}a).
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=0.96\linewidth]{figs/terminal_hijack_and_masking.pdf}
+\caption{\textbf{Terminal-synthesis gradient monopoly and post-hoc masking counterfactual (values in \%).} (a) Share of interior-error trajectories ($t^\star < T{-}2$) hijacked onto the final two steps ($\hat{t} \ge T{-}2$); shared-prefix sibling contrast cuts WW-HC hijack by $3.5\times$ (29.79\% $\to$ 8.51\%). (b) Masking the last two steps at inference ($t < T{-}2$) recovers only 5/14 hijacked WW-HC and 3/25 TE-M1 trajectories while sacrificing 7/10 and 2/7 genuine tail hits (parentheses show interior gains / tail losses).}
+\label{fig:masking}
+\end{figure}
+
+\textbf{Post-hoc terminal masking proves training-time gradient starvation.} To test whether terminal hijack is merely an inference readout artifact that could be solved by ignoring the last two steps, we ran a post-hoc terminal-masking counterfactual restricting predictions to $t < T - 2$ (Figure~\ref{fig:masking}b). On WW-HC (Bottom-3 Mean, epoch 3.0), masking recovers only $5/14$ ($35.71\%$) hijacked interior trajectories while sacrificing $7/10$ ($70.00\%$) genuine tail hits, causing net accuracy to \emph{drop} from $25.86\%$ to $22.41\%$ (and from $22.41\%$ to $15.52\%$ under Soft-Min $\kappa{=}1.0$, recovering just $2/11 = 18.18\%$). On TE-M1, masking recovers only $3/25$ ($12.00\%$) hijacked interior trajectories while losing $2/7$ tail hits ($14.44\% \to 15.56\%$). Because single-trajectory MIL starved interior steps of gradient throughout training, the second-highest interior logit drop is rarely $t^\star$; fixing terminal monopoly therefore requires training-time interior supervision (such as equal-horizon shared-prefix sibling contrast) rather than post-hoc truncation.
+
+\textbf{Structural mid-loop worker abort shift on Who\&When Hand-Crafted.} While fixing TE-M1's raw logger roles revealed that TE-M1 genuinely ends on an Orchestrator final synthesis turn in $90/90$ ($100.00\%$) trajectories---matching $4{,}000/4{,}000$ ($100.00\%$) of Magentic-One training trajectories---WW-HC exhibits a real structural termination shift: $31/58$ ($53.45\%$) WW-HC trajectories terminate abruptly mid-loop on a worker turn ($29$ WebSurfer, $2$ FileSurfer) without an Orchestrator wrap-up. Because single-trajectory MIL depresses late steps regardless of role, the final mid-loop worker turn absorbs the terminal drop and overrides genuine earlier drops (Case Study 5).
+
+\begin{neutralbox}[Case Study 5: WW-HC Mid-Loop Worker Abort and Terminal Hijack --- Hand-Crafted Task 52]
+\textbf{Task ($T{=}16$ scoreable steps, $t^\star{=}3$ WebSurfer, terminates abruptly at $t{=}15$ on WebSurfer with no Orchestrator synthesis):} \emph{Which gyms near Tompkins Square Park ($<200$m) have fitness classes before 7am?}\\[2.5pt]
+\textbf{Step 2 [Orchestrator]} (Bottom-3 Mean $z_2{=}+3.93$; Sibling Contrast $z_2{=}+5.99$): Instructs WebSurfer to search for gyms within 200 meters of Tompkins Square Park.\\
+\textbf{Step 3 [WebSurfer, true error $t^\star{=}3$]} (Bottom-3 Mean $z_3{=}+0.73,\; r_3{=}+3.21$; Sibling Contrast $z_3{=}+0.77,\; r_3{=}\mathbf{+5.22}$): Searches the query but omits ``Avea Pilates'' from extracted results.\\
+\textbf{Step 4 [Orchestrator]} (Bottom-3 Mean $z_4{=}+4.98$; Sibling Contrast $z_4{=}+5.71$): Updates progress ledger; validity rebounds.\\
+\textbf{Step 14 [Orchestrator]} (Bottom-3 Mean $z_{14}{=}+5.17$; Sibling Contrast $z_{14}{=}+4.77$) $\to$ \textbf{Step 15 [WebSurfer, mid-loop abort]} (Bottom-3 Mean $z_{15}{=}+0.19,\; r_{15}{=}\mathbf{+4.98}$; Sibling Contrast $z_{15}{=}+0.77,\; r_{15}{=}+4.00$): Clicks Nimble Fitness listing and hits turn limit.\\[2pt]
+{\footnotesize\textcolor{ourfr}{\emph{Diagnosis:} Single-trajectory Bottom-3 Mean detects $t^\star{=}3$ ($r_3{=}+3.21$) yet gets hijacked by the mid-loop abort at $t{=}15$ ($r_{15}{=}+4.98$), whereas shared-prefix sibling contrast keeps the true early cliff ($r_3{=}+5.22$) strictly above the terminal drop ($r_{15}{=}+4.00$).}}
+\end{neutralbox}
+
+\subsection{Diagnostic Synthesis: Exogenous Bugs Resolved vs.\ Endogenous Bottlenecks}
+
+Table~\ref{tab:synthesis} consolidates every exogenous data and standardization defect uncovered and closed during this foundational study alongside the three endogenous modeling bottlenecks that remain. Because all exogenous data, truncation, and benchmark-fidelity defects are now verified closed, further data tweaks alone cannot break the single-trajectory causal MIL plateau; advancing to step-supervised parity requires architectural and objective remedies explicitly engineered for these three mechanisms.
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{4.0pt}\renewcommand{\arraystretch}{1.08}
+\begin{tabularx}{\linewidth}{@{}
+  >{\raggedright\arraybackslash}p{3.45cm}
+  >{\raggedright\arraybackslash}p{4.95cm}
+  >{\raggedright\arraybackslash}p{4.00cm}
+  >{\raggedright\arraybackslash}X@{}}
+\toprule
+Issue / Mechanism & Empirical Evidence & Resolution or Status & Measured Impact / Next Lever \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Exogenous Data and Standardization Defects (Resolved and Verified Closed)}} \\
+Prompt-difficulty shortcut & Task-disjoint: 100.00\% train acc., 50.28\% val AUROC, $6\times$ prompt-prior std & Task-mixed curation + balanced paired mini-batching & Eliminates prompt memorization (0.00 AUROC shift) \\
+Inverted / noisy sources & TableBench 31--44\%, DA-Code 36--51\% AUROC; Google vs.\ DDG 15.00-pt gap & Drop inverted sources; 50/50 source/search/length balance & Source AUROC 50.00\%, search 51.58\%, length 50.66--51.20\% \\
+Phantom timeout rescues & 156/700 (22.29\%) CaptainAgent passes had failed tools + parametric guess & Symmetric timeout filter; shift to 95.70\% non-coding QA & 0/4{,}000 timeouts; CaptainAgent Step AUROC $+7\text{--}10$ pts \\
+Pre-action observation leak & 944 TE-M1 Orchestrator turns polluted; median 18.3k, 6/90 ground-truth clipped & Role-matched post-action diff + image-invariant dedup + OCR & TE-M1 median $2.6\times$ shorter (7.0k), 0/90 clipped, role gap $-0.02$ \\
+WW-AG unmerged terminal & Standalone terminal turns absorbed 85/126 (67.46\%) predictions & Merge terminal output inline onto invoking Expert & $+4.76$ pts Top-1 logit drop, $+3.18$ pts posterior (zero-retrain) \\
+Context / step truncation & Legacy 512 cap clipped 57.9\% WW-HC labels; 3{,}072/48k clips 2/359 labels & 24k train / 48k eval, 3{,}072 step cap, action-protected split & $+10.34$ pts WW-HC; $3{,}072 \to 8{,}192$ check proves 0 net loss \\
+TE-M1 ledger erasure and role misattribution & 1{,}217 ledgers unwrapped (40/90 labels); 1{,}044 Orch.\ turns mislabeled ($-1.18$ Coder) & Lossless JSON ledger preservation + deterministic role fix & $+5.56$ pts Top-1, $+11.11$ pts Within-1, $+1.46\text{ to }+2.45$ Coder recovery \\
+\midrule
+\multicolumn{4}{@{}l}{\emph{Endogenous Modeling Bottlenecks of Single-Trajectory Causal MIL (Remaining Research Agenda)}} \\
+\textbf{1. Causal observability horizon} & 117/359 (32.59\%) delayed errors (44.44\% TE-M1); causal Top-1 collapses to 9.40\% & \emph{Open --- requires future-conditioned step representations} & Anti-leakage bidirectional / local lookahead step encoder \\
+\textbf{2. Role-transition sawtooth} & $+1.81$ Orch.--Expert gap on TE-Cap, 77.87\% bounce, 0/15 (0.00\%) Orch.\ hits & \emph{Open --- speaker-select free-riding under Soft-Min} & Role-debiased MIL pooling or speaker-select masking + calibration \\
+\textbf{3. Final-synthesis gradient monopoly} & 95/359 (26.46\%) misses; 29.8--47.8\% interior hijack; masking recovers 12--36\% & \emph{Open --- training-time interior gradient starvation} & Equal-horizon shared-prefix sibling contrast + random-prefix truncation \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Diagnostic synthesis of the foundational study.} Every exogenous data and standardization bug is closed and verified; three endogenous modeling bottlenecks explain the remaining gap and define the design requirements for cross-step encoders and multi-trajectory objectives.}
+\label{tab:synthesis}
+\end{center}
+
+\vspace{4pt}
+\begin{thebibliography}{10}\setlength{\itemsep}{0.5pt}\scriptsize
+\bibitem{chen2026traceelephant} M.~Chen et al., \emph{Seeing the Whole Elephant: A Benchmark for Failure Attribution in LLM-based Multi-Agent Systems (TraceElephant)}, ACL 2026, arXiv:2604.22708.
+\bibitem{dietterich1997mil} T.~G.~Dietterich, R.~H.~Lathrop, and T.~Lozano-P\'erez, \emph{Solving the Multiple Instance Problem with Axis-Parallel Rectangles}, Artificial Intelligence, 89(1--2):31--71, 1997.
+\bibitem{do2026soap} N.-T.~Do, J.~Fang, B.~Li, Z.~Fang, and S.~Du, \emph{Can Failed Trajectories Reveal Where Agents Go Wrong? Agentic Failure Attribution Without Step-Level Labels (SOAP)}, arXiv:2610.13105, 2026.
+\bibitem{duan2025} R.~Duan et al., \emph{ActPRM: Efficient Process Reward Model Training via Active Learning}, arXiv:2504.10559, 2025.
+\bibitem{jin2026recast} W.~Jin et al., \emph{ReCast: Attribution-Oriented Step Representation Learning for LLM-Based Agent Systems}, ICLR 2027, arXiv:2610.11334, 2026.
+\bibitem{zhang2025whowhen} S.~Zhang et al., \emph{Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems (Who\&When)}, ICML 2025, arXiv:2505.00212.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Extended Experimental Details and Corpus Hygiene Specifications}
+\label{app:details}
+
+\textbf{Model and optimization defaults.} All scaled agentic runs in Section 4 fine-tune Qwen3.5-9B (bfloat16, language-modeling head removed) with LoRA adapters ($r{=}16,\;\alpha{=}32$, dropout $0.05$ on attention and MLP projections) and a float32 linear step-scoring head $g_\theta(h_t) = w^\top \mathrm{LayerNorm}(h_t) + b$. Initialization loads the mathematical reasoning warm-start checkpoint trained on $5{,}000$ mixed ActPRM pairs ($312$ optimizer steps, Soft-Min MIL $\kappa{=}1.0$). Agentic training runs for $3$ epochs ($750$ optimizer steps at global batch size $16$) using AdamW, cosine learning-rate schedules ($2\times 10^{-5}$ LoRA, $1\times 10^{-4}$ scoring head; $10\%$ warmup, weight decay $0.05$), decoupled gradient-norm clipping at $1.0$, zero pass-variance penalty, and zero logit $L_2$ weight, with half-epoch checkpoint evaluation ($0.0, 0.5, \dots, 3.0$). Variable-length sequence packing with adaptive gradient checkpointing (enforcing full checkpointing above $16{,}384$ tokens) keeps peak H100 memory at $62.37\text{--}62.45$\,GB across $24{,}576$-token training windows ($48{,}000$-token evaluation windows; $398.8\text{--}408.3$ minutes per Magentic-One arm and $348.2\text{--}350.6$ minutes per CaptainAgent arm).
+
+\textbf{Per-split token lengths and benchmark annotation caveats.} Table~\ref{tab:trunc_audit} reports deterministic raw-to-token provenance across all $359$ test trajectories under the locked $3{,}072$-token per-step cap and $48{,}000$-token evaluation cap. Zero trajectories hit prompt truncation ($>1{,}024$ tokens) or sequence-level shrinking ($>48{,}000$ tokens), and only two ground-truth steps across $359$ trajectories exceed $3{,}072$ tokens (WW-AG Task 80 at $4{,}028$ tokens and TE-Cap AssistantBench Task 0 at $3{,}212$ tokens). Three structural benchmark caveats are preserved transparently in all denominators: (1) WW-HC Task 16 labels raw step 15, whose raw text is a speaker-routing filler (``Next speaker WebSurfer'') stripped by standard filler filtering, capping scoreable WW-HC trajectories at $57/58$ ($98.28\%$); (2) WW-AG Tasks 14 and 59 place their ground-truth label on a standalone terminal step merged into the preceding Expert turn, matching the exact $124$-trajectory model-step subset evaluated by step-supervised baselines \cite{jin2026recast}; and (3) four TE-Cap trajectories (GAIA Tasks 11, 22, 101, and 109) place their ground-truth label on a 5-token Orchestrator speaker-selection step.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{4.6pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}lrrrrrrrr@{}}
+\toprule
+Benchmark Split & $n$ & Labels & Any Step & Label Step & Seq.\ $>48\text{k}$ & Median & 90th Pct. & Max \\
+ &  & Preserved & $>3{,}072$ & $>3{,}072$ & Shrink & Tokens & Tokens & Tokens \\
+\midrule
+WW-HC & 58 & 57 & 2 & 0 & 0 & 8{,}652 & 27{,}562 & 43{,}322 \\
+WW-AG (Merged) & 126 & 124 & 4 & 1 & 0 & 2{,}267 & 5{,}197 & 14{,}819 \\
+TE-M1$^\dagger$ & 90 & 90 & 11 & 0 & 0 & 7{,}430 & 12{,}649 & 22{,}456 \\
+TE-Cap & 85 & 85 & 5 & 1 & 0 & 5{,}609 & 11{,}941 & 31{,}450 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Token-length and truncation provenance across all 359 OOD test trajectories.} Under the 3{,}072-token per-step cap and 48{,}000-token evaluation limit, zero trajectories experience sequence shrinking and only 2/359 (0.56\%) ground-truth steps experience head--tail clipping. $^\dagger$After lossless progress-ledger restoration, maximum TE-M1 length is 27{,}310 tokens (still zero sequence shrinking).}
+\label{tab:trunc_audit}
+\end{table}
+
+\section{Secondary Ablations and Extended 359-Trajectory Audit Tables}
+\label{app:secondary}
+
+\textbf{Cold-start pooling sweep disqualifying uniform per-prefix BCE.} Table~\ref{tab:coldstart_sweep} summarizes the controlled $3{,}200$-trajectory cold-start sweep conducted after dropping inverted TableBench and DA-Code sources (before canonical WW-AG terminal merging and mathematical warm-starting). Uniform per-prefix binary cross-entropy and its $50/50$ hybrid with Soft-Min collapse within-trajectory logit spread to $0.29\text{--}0.58$ and trail pure Soft-Min by $10\text{--}18$ points on TE-Cap, while cold-start Magentic-One Soft-Min drifts onto late steps (terminal prediction rate $23.33\text{--}28.89\%$ on TE-M1 at best validation AUROC), motivating mathematical warm-start initialization.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{3.6pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llccccccc@{}}
+\toprule
+System & Cold-Start Objective & Sel.\ & Val & Within- & Split 1 & Split 2 & Split 2 & Split 2 \\
+ & ($N{=}3{,}200$, 5 ep) & (Ep) & AUROC & Std & Drop & Drop & Post. & Term.\ Rate \\
+\midrule
+Magentic-One & Soft-Min ($\kappa{=}0.5$) & Val (4.0) & 73.24 & 3.98 & 10.34 & 11.11 & 11.11 & 23.33 \\
+Magentic-One & Soft-Min ($\kappa{=}1.0$) & Val (4.5) & \textbf{74.91} & 3.93 & 8.62 & 13.33 & 11.11 & 28.89 \\
+Magentic-One & Uniform Per-Prefix BCE & Val (3.0) & 61.30 & 0.56 & 6.90 & 11.11 & 6.67 & 6.67 \\
+Magentic-One & Hybrid Soft-Min + Prefix BCE & Val (4.0) & 67.27 & 1.20 & 5.17 & 14.44 & 4.44 & 11.11 \\
+\midrule
+CaptainAgent & Soft-Min ($\kappa{=}0.5$) & Val (3.0) & \textbf{58.69} & 1.51 & 4.76$^\dagger$ & \textbf{23.53} & 12.94 & 1.18 \\
+CaptainAgent & Soft-Min ($\kappa{=}0.5$)$^\star$ & End (5.0) & 58.13 & 2.40 & 4.76$^\dagger$ & 29.41 & 23.53 & 1.18 \\
+CaptainAgent & Soft-Min ($\kappa{=}1.0$) & Val (4.0) & 57.60 & 2.12 & 7.14$^\dagger$ & 21.18 & \textbf{25.88} & 1.18 \\
+CaptainAgent & Uniform Per-Prefix BCE & Val (5.0) & 55.73 & 0.41 & 9.52$^\dagger$ & 11.76 & 7.06 & 5.88 \\
+CaptainAgent & Hybrid Soft-Min + Prefix BCE & Val (5.0) & 56.44 & 0.58 & 7.94$^\dagger$ & 12.94 & 7.06 & 5.88 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Cold-start pooling sweep on clean $3{,}200$-trajectory corpora (rates in \%).} Split 1 and Split 2 denote WW-HC and TE-M1 for Magentic-One and unmerged WW-AG and TE-Cap for CaptainAgent (Drop = Logit Drop, Post.\ = First-Error Posterior). $^\dagger$Evaluated prior to WW-AG terminal merging, where standalone terminal turns absorbed 67.46\% of Soft-Min predictions. $^\star$Epoch-5 checkpoint shown alongside validation-selected epoch 3.0.}
+\label{tab:coldstart_sweep}
+\end{table}
+
+\textbf{Signed-offset histograms and root-cause taxonomy across all 359 trajectories.} Tables~\ref{tab:offsets} and~\ref{tab:taxonomy} provide the full signed prediction-offset distributions ($\hat{t} - t^\star$) and the 8-category root-cause failure taxonomy from our 359-trajectory audit. Errors involving intrinsic reasoning or factual hallucination ($34.68\text{--}39.13\%$ Top-1) are already localized at $3\times\text{--}5\times$ the rate of delayed interactive failures such as web search/navigation ($10.11\%$), visual/OCR UI errors ($7.14\%$), and file/PDF/table parsing ($9.09\%$).
+
+\begin{center}
+\setlength{\tabcolsep}{2.9pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llrrrrrrrrrrr@{}}
+\toprule
+Split & Model (Readout) & Top-1 & $\{t^\star, t^\star{+}1\}$ & Within-1 & $\le{-}3$ & $-2$ & $-1$ & $0$ & $+1$ & $+2$ & $\ge{+}3$ & Hijack \\
+\midrule
+WW-HC & Bottom-3 Mean (Drop) & 25.86 & 29.31 & 31.03 & 15 & 0 & 1 & 15 & 2 & 1 & 23 & 29.79 \\
+WW-HC & Soft-Min $\kappa{=}1.0$ (Drop) & 22.41 & 24.14 & 25.86 & 13 & 0 & 1 & 13 & 1 & 6 & 23 & 23.40 \\
+WW-HC & Sibling Contrast Ref.\ (Drop) & \textbf{34.48} & \textbf{39.66} & \textbf{43.10} & 16 & 0 & 2 & 20 & 3 & 2 & 14 & \textbf{8.51} \\
+\midrule
+TE-M1 & Bottom-3 Mean (Drop) & 13.33 & 20.00 & 21.11 & 18 & 2 & 1 & 12 & 6 & 2 & 49 & 32.53 \\
+TE-M1 & Soft-Min $\kappa{=}1.0$ (Drop) & 13.33 & 20.00 & 23.33 & 18 & 3 & 3 & 12 & 6 & 3 & 45 & 25.30 \\
+TE-M1 & Sibling Contrast Ref.\ (Drop) & \textbf{16.67} & \textbf{23.33} & \textbf{26.67} & 21 & 3 & 3 & 15 & 6 & 1 & 41 & \textbf{19.28} \\
+\midrule
+WW-AG (124) & Soft-Min $\kappa{=}1.0$ (Drop) & 25.81 & \textbf{45.97} & 54.84 & 7 & 8 & 11 & 32 & \textbf{25} & 17 & 24 & 47.83 \\
+WW-AG (124) & Soft-Min $\kappa{=}1.0$ (Post.) & \textbf{29.84} & 37.10 & \textbf{55.65} & 30 & 15 & 23 & 37 & 9 & 7 & 3 & \textbf{10.87} \\
+\midrule
+TE-Cap & Soft-Min $\kappa{=}1.0$ (Drop) & 22.35 & 23.53 & 29.41 & 1 & 2 & 5 & 19 & 1 & \textbf{11} & 46 & 7.41 \\
+TE-Cap & Soft-Min $\kappa{=}1.0$ (Thr.\ 0.5) & \textbf{27.06} & \textbf{29.41} & \textbf{35.29} & 3 & 4 & 5 & 23 & 2 & \textbf{14} & 34 & \textbf{2.47} \\
+\bottomrule
+\end{tabular}
+\captionof{table}{\textbf{Signed prediction-offset histograms ($\hat{t} - t^\star$) across all four OOD splits (rates in \%, bins in trajectory counts).} Hijack reports the percentage of interior-error trajectories ($t^\star < T{-}2$) predicted at $\hat{t} \ge T{-}2$. Notice the strong $+1$ spike on WW-AG ($25$ trajectories) and $+2$ spike on TE-Cap ($11\text{--}14$ trajectories across speaker-selection spacers).}
+\label{tab:offsets}
+\end{center}
+
+\vspace{6pt}
+\begin{center}
+\setlength{\tabcolsep}{4.6pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}lrrrrl@{}}
+\toprule
+Root-Cause Failure Category & Count & Share & Hits & Top-1 & Weakest Benchmark Splits \\
+\midrule
+Hallucination or premature answer & 124 & 34.54 & 43 & 34.68 & TE-M1 21.05 (4/19) \\
+Web search or navigation failure & 89 & 24.79 & 9 & 10.11 & TE-M1 4.17 (1/24), WW-AG 0.00 (0/7) \\
+Code or terminal execution bug & 52 & 14.48 & 9 & 17.31 & TE-Cap 0.00 (0/4), WW-HC 0.00 (0/2) \\
+Orchestrator plan or delegation & 38 & 10.58 & 5 & 13.16 & TE-M1 0.00 (0/12), TE-Cap 0.00 (0/15) \\
+Mathematical or logic error & 23 & 6.41 & 9 & \textbf{39.13} & WW-HC 0.00 (0/1) \\
+Visual, OCR, or UI affordance & 14 & 3.90 & 1 & 7.14 & TE-M1 0.00 (0/9), WW-AG 0.00 (0/2) \\
+File, PDF, or table parsing & 11 & 3.06 & 1 & 9.09 & TE-Cap 0.00 (0/3), WW-HC 0.00 (0/2) \\
+Loop or stagnation failure & 7 & 1.95 & 1 & 14.29 & TE-M1 0.00 (0/2), WW-HC 0.00 (0/1) \\
+\bottomrule
+\end{tabular}
+\captionof{table}{\textbf{Root-cause failure taxonomy across all 359 trajectories (Share and logit-drop Top-1 in \%).} One remaining trajectory (WW-HC Task 16) carries a stripped filler label. Intrinsic reasoning and hallucination failures are localized 3--5$\times$ more accurately than delayed interactive navigation, visual, or file-parsing errors.}
+\label{tab:taxonomy}
+\end{center}
+
+\end{document}

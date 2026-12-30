@@ -1,0 +1,48 @@
+# Full benchmark config: GPT-5.6-Luna WITHOUT ground-truth answer in prompts (fair no-GT evaluation).
+# Export OPENAI_API_KEY (and OPENAI_BASE_URL if using a proxy/custom endpoint) before running.
+backend: openai
+model: gpt-5.6-luna
+model_name: gpt-5.6-luna
+api_key_env: OPENAI_API_KEY
+api_base_url_env: OPENAI_BASE_URL
+
+api_params:
+  max_completion_tokens: 16384
+
+pricing_per_1m:
+  input: 0.0
+  output: 0.0
+
+concurrency: 8
+max_retries: 6
+timeout: 300.0
+
+data_root: data/attribution
+output_root: baselines/outputs
+trace_format: unified        # unified (default) | raw_output_only
+ocr_cache: baselines/assets/te_m1_ocr_cache.json
+include_gt: false            # --no-gt
+
+splits:
+  - ww_hc
+  - ww_ag
+  - te_m1
+  - te_cap
+
+methods:
+  - all_at_once
+  - step_by_step
+  - chief
+  - errorprobe
+  - raffles
+  - sdbl
+
+step_mode: early_stop
+chief_rag_mode: lexical
+chief_step_hint: "on"
+raffles_max_iters: 2
+raffles_threshold: 350
+sdbl_strategy: easd
+sdbl_scope_size: 5
+sdbl_chunk_steps: 40
+max_obs_chars: 12000

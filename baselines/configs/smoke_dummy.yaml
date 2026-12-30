@@ -1,0 +1,39 @@
+# Offline keyless dry-run config (DummyBackend — zero network calls, zero API cost).
+backend: dummy
+model: dummy-model
+model_name: dummy-smoke
+
+concurrency: 4
+max_retries: 1
+timeout: 30.0
+
+data_root: data/attribution
+output_root: baselines/outputs_smoke
+trace_format: unified
+ocr_cache: baselines/assets/te_m1_ocr_cache.json
+include_gt: false
+limit: 3
+
+splits:
+  - ww_hc
+  - ww_ag
+  - te_m1
+  - te_cap
+
+methods:
+  - all_at_once
+  - step_by_step
+  - chief
+  - errorprobe
+  - raffles
+  - sdbl
+
+step_mode: early_stop
+chief_rag_mode: lexical
+chief_step_hint: "on"
+raffles_max_iters: 1
+raffles_threshold: 350
+sdbl_strategy: easd
+sdbl_scope_size: 5
+sdbl_chunk_steps: 40
+max_obs_chars: 12000

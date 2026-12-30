@@ -1,0 +1,52 @@
+# Unified lossless StandardizeV2 OOD failure-attribution benchmark suite (Full Who&When + Full TraceElephant).
+name: Agentic OOD Failure Attribution Benchmarks v2 (StandardizeV2 + TE-M1 RapidOCR)
+source: data/attribution
+ocr_cache_te_m1: baselines/assets/te_m1_ocr_cache.json
+standardization:
+  version: standardize_v2
+  obs_max_tokens: 1536
+  eval_max_seq_len: 48000
+  strip_html_metadata: true
+  strip_answer_reason_headers: true
+  anonymize_host_paths: true
+  strip_trailing_terminate: true
+  strip_harness_footers: true
+  strip_inline_base64: true
+  strip_wwhc_python_warnings: false
+  te_m1_fix_ledger_role: true
+  te_m1_dedup_toolcalls_obs: true
+  te_cap_drop_speaker_select: false
+benchmarks:
+  ww_hc:
+    path: who_and_when/Who&When/Hand-Crafted
+    system: magentic_one
+    n_expected: 58
+    label_type: single_step
+  ww_ag:
+    path: who_and_when/Who&When/Algorithm-Generated
+    system: captain_agent
+    n_expected: 126
+    n_expected_recast124: 124
+    recast_excluded_ids: ["14", "59"]
+    label_type: single_step
+  te_m1:
+    paths:
+      - traceelephant/extracted/data/magentic-runs-gaia
+      - traceelephant/extracted/data/magentic-runs-assistant-bench
+    system: magentic_one
+    n_expected: 90
+    n_expected_gaia: 74
+    n_expected_ab: 16
+    label_type: single_step
+    note: skips invalid assistant_bench_task_26 ("none"); regex-parses "Step 36" (ab_28); injects RapidOCR + env obs diff
+  te_cap:
+    paths:
+      - traceelephant/extracted/data/captain-runs-gaia
+      - traceelephant/extracted/data/captain-runs-assistantbench
+    system: captain_agent
+    n_expected: 85
+    n_expected_gaia: 73
+    n_expected_ab: 12
+    label_type: single_step
+    note: attaches immediate Computer_terminal stdout diff + Conversation history fallback; canonicalizes speaker-select turns
+output_dir: assets/experiments/c010_agentic_mil_full/eval_suite_v2/eval_data

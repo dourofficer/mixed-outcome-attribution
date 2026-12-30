@@ -1,0 +1,65 @@
+setup:
+  dataset:
+    - trajectories_v3_m1_v1
+    - trajectories_v3_captain_v2
+    - agentic_eval_benchmarks_v2
+  model: qwen35_9b_lora_longctx_v2
+  metric: agentic_topk_hit_v1
+
+params:
+  prepared_dir: assets/experiments/c010_agentic_mil_full/p1c_warm_pooling_diag/prepared
+  subset_n: 3200
+  subset_n_by_system:
+    m1: 3200
+    captain: 2800
+  train_seed: 101
+  num_epochs: 3
+  num_epochs_by_system:
+    m1: 3
+    captain: 4
+  eval_every_half_epoch: true
+  batch_size: 16
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  weight_decay: 0.05
+  init_head_bias: 0.0
+  pass_var_weight: 0.0
+  logit_l2_weight: 0.0
+  interior_trim_steps: 2
+  interior_weight: 0.65
+  max_tail_trim: 3
+  max_tail_frac: 0.25
+  cvar_frac: 0.35
+  cvar_min_k: 2
+  cvar_max_k: 4
+  cvar_blend: 0.50
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  c005_warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  fixed_dual_view: true
+  merge_computer_terminal_ww_ag: true
+  drop_standalone_terminate: false
+  pack_token_budget: 10240
+  eval_token_budget: 32768
+  pack_mode: varlen
+  adaptive_grad_ckpt: true
+  use_fast_lora: true
+  compile_hotspots: true
+  ddp_backend: gloo
+  arms:
+    m1_warm_dual_notail_sm05:
+      system_key: m1
+      objective: dual_notail_sm05
+      kappa: 0.5
+    m1_warm_dual_notail_cvar35:
+      system_key: m1
+      objective: dual_notail_cvar35
+      kappa: 0.5
+    cap_warm_dual_notail_sm05:
+      system_key: captain
+      objective: dual_notail_sm05
+      kappa: 0.5
+    cap_warm_dual_notail_cvar35:
+      system_key: captain
+      objective: dual_notail_cvar35
+      kappa: 0.5

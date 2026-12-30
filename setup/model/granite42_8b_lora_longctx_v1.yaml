@@ -1,0 +1,26 @@
+# IBM Granite 4.2 8B (GraniteForCausalLM) in bfloat16 with StandardizeV2 long-context budgets (16k train / 48k eval, 1536 step cap).
+# Mirrors qwen35_9b_lora_longctx_v2.yaml for C010 agentic MIL training and long-context evaluation. Frozen once used.
+name: Granite-4.2-8B bf16 LoRA StandardizeV2 long-context (16k train / 48k eval)
+model_path: /export/home3/thanhdo/hub/ibm-granite/granite-4.2-8b
+dtype: bfloat16
+max_seq_len: 16384
+eval_max_seq_len: 48000
+step_truncation:
+  mode: head_tail
+  head_ratio: 0.6
+  obs_max_tokens: 1536
+  reason_max_tokens: 1536
+  obs_agents: [WebSurfer, ComputerTerminal, Computer_terminal, FileSurfer, user, human]
+  dynamic_shrink_to_fit: true
+lora:
+  r: 16
+  alpha: 32
+  dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj

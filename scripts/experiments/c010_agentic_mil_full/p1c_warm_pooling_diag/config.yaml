@@ -1,0 +1,90 @@
+setup:
+  dataset:
+    - trajectories_v3_m1_v1
+    - trajectories_v3_captain_v2
+    - agentic_eval_benchmarks_v2
+  model: qwen35_9b_lora_longctx_v2
+  metric: agentic_topk_hit_v1
+
+params:
+  exclude_sources:
+    - tablebench
+    - da_code
+  subset_n: 3200
+  subset_n_by_system:
+    m1: 3200
+    captain: 2800
+  subset_seed: 20261228
+  train_seed: 101
+  num_epochs: 3
+  eval_every_half_epoch: true
+  batch_size: 16
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  weight_decay: 0.05
+  init_head_bias: 0.0
+  pass_var_weight: 0.0
+  logit_l2_weight: 0.0
+  interior_trim_steps: 2
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  c005_warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  fixed_dual_view: true
+  merge_computer_terminal_ww_ag: true
+  drop_standalone_terminate: false
+  pack_token_budget: 10240
+  eval_token_budget: 32768
+  pack_mode: varlen
+  adaptive_grad_ckpt: true
+  use_fast_lora: true
+  compile_hotspots: true
+  ddp_backend: gloo
+  arms:
+    m1_warm_softmin_k05:
+      system_key: m1
+      objective: softmin
+      kappa: 0.5
+      topk: 3
+      topk_frac: 0.0
+    m1_warm_softmin_k10:
+      system_key: m1
+      objective: softmin
+      kappa: 1.0
+      topk: 3
+      topk_frac: 0.0
+    m1_warm_botk_mean_k3:
+      system_key: m1
+      objective: sym_botk_mean
+      kappa: 1.0
+      topk: 3
+      topk_frac: 0.0
+    m1_warm_botk_frac_20:
+      system_key: m1
+      objective: sym_botk_frac_mean
+      kappa: 1.0
+      topk: 3
+      topk_frac: 0.20
+    cap_warm_softmin_k05:
+      system_key: captain
+      objective: softmin
+      kappa: 0.5
+      topk: 3
+      topk_frac: 0.0
+    cap_warm_softmin_k10:
+      system_key: captain
+      objective: softmin
+      kappa: 1.0
+      topk: 3
+      topk_frac: 0.0
+    cap_warm_botk_mean_k3:
+      system_key: captain
+      objective: sym_botk_mean
+      kappa: 1.0
+      topk: 3
+      topk_frac: 0.0
+    cap_warm_botk_frac_20:
+      system_key: captain
+      objective: sym_botk_frac_mean
+      kappa: 1.0
+      topk: 3
+      topk_frac: 0.20

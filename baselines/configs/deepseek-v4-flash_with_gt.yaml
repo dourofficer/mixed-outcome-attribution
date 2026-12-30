@@ -1,0 +1,49 @@
+# Full benchmark config: DeepSeek V4 Flash WITH ground-truth answer in prompts.
+# Export DEEPSEEK_API_KEY + DEEPSEEK_BASE_URL (or fallback OPENAI_API_KEY + OPENAI_BASE_URL).
+backend: openai
+model: deepseek-v4-flash
+model_name: deepseek-v4-flash
+api_key_env: DEEPSEEK_API_KEY
+api_base_url_env: DEEPSEEK_BASE_URL
+
+api_params:
+  max_tokens: 4096
+  temperature: 0.0
+
+pricing_per_1m:
+  input: 0.0
+  output: 0.0
+
+concurrency: 12
+max_retries: 6
+timeout: 300.0
+
+data_root: data/attribution
+output_root: baselines/outputs
+trace_format: unified        # unified (default) | raw_output_only
+ocr_cache: baselines/assets/te_m1_ocr_cache.json
+include_gt: true             # --with-gt
+
+splits:
+  - ww_hc
+  - ww_ag
+  - te_m1
+  - te_cap
+
+methods:
+  - all_at_once
+  - step_by_step
+  - chief
+  - errorprobe
+  - raffles
+  - sdbl
+
+step_mode: early_stop
+chief_rag_mode: lexical
+chief_step_hint: "on"
+raffles_max_iters: 2
+raffles_threshold: 350
+sdbl_strategy: easd
+sdbl_scope_size: 5
+sdbl_chunk_steps: 40
+max_obs_chars: 12000

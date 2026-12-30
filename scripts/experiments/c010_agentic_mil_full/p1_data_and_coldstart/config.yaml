@@ -1,0 +1,63 @@
+setup:
+  dataset:
+    - trajectories_v3_m1_v1
+    - trajectories_v3_captain_v2
+    - agentic_eval_benchmarks_v2
+  model: qwen35_9b_lora_longctx_v2
+  metric: agentic_topk_hit_v1
+
+params:
+  subset_n: 2400
+  subset_seed: 20261227
+  train_seed: 101
+  num_epochs: 5
+  eval_every_half_epoch: true
+  batch_size: 16
+  objective: sym_botk_mean
+  topk: 3
+  lambda_prefix: 0.0
+  warmup_ratio: 0.15
+  max_grad_norm: 5.0
+  weight_decay: 0.05
+  pass_var_weight: 0.02
+  logit_l2_weight: 0.0001
+  interior_trim_steps: 2
+  adaptive_grad_ckpt: true
+  c005_warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  arms:
+    m1_cold_mixed:
+      system_key: m1
+      subset: strict_mixed_2400
+      warm_start: false
+      lr_lora: 3.0e-5
+      lr_head: 1.0e-4
+    m1_warm_mixed:
+      system_key: m1
+      subset: strict_mixed_2400
+      warm_start: true
+      lr_lora: 2.0e-5
+      lr_head: 5.0e-5
+    m1_cold_disjoint:
+      system_key: m1
+      subset: strict_disjoint_2400
+      warm_start: false
+      lr_lora: 3.0e-5
+      lr_head: 1.0e-4
+    cap_cold_mixed:
+      system_key: captain
+      subset: strict_mixed_2400
+      warm_start: false
+      lr_lora: 3.0e-5
+      lr_head: 1.0e-4
+    cap_warm_mixed:
+      system_key: captain
+      subset: strict_mixed_2400
+      warm_start: true
+      lr_lora: 2.0e-5
+      lr_head: 5.0e-5
+    cap_cold_disjoint:
+      system_key: captain
+      subset: strict_disjoint_2400
+      warm_start: false
+      lr_lora: 3.0e-5
+      lr_head: 1.0e-4

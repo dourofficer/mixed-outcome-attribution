@@ -1,0 +1,252 @@
+% Experimental Blueprint: Outcome-Only Agentic MIL
+% Concise Reference Note
+% Build: ./build.sh  (pdflatex twice; output report.pdf)
+\documentclass[10pt,a4paper]{article}
+\usepackage[margin=1.45cm,top=1.1cm,bottom=1.15cm,footskip=0.6cm]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,array,tabularx}
+\usepackage{enumitem}
+\usepackage[table]{xcolor}
+\usepackage{flafter}
+\usepackage[font=footnotesize,labelfont=bf,skip=4pt,hypcap=false]{caption}
+\usepackage[hidelinks]{hyperref}
+\input{../../tutorial/cpstyle}
+
+% ---------- typography & spacing ----------
+\setlist{nosep,leftmargin=1.25em}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{2.4pt}
+\setlength{\intextsep}{6pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\renewcommand{\topfraction}{0.94}
+\renewcommand{\bottomfraction}{0.94}
+\renewcommand{\textfraction}{0.05}
+\renewcommand{\floatpagefraction}{0.90}
+\setlength{\emergencystretch}{2em}
+\renewcommand{\arraystretch}{1.04}
+\definecolor{ink}{rgb}{0.10,0.10,0.12}
+\definecolor{rowgray}{gray}{0.91}
+\definecolor{muted}{gray}{0.48}
+
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{\z@}{10pt plus 2pt minus 1pt}{3pt}{\normalsize\sffamily\bfseries\color{secblue}}}
+\renewcommand\subsection{\@startsection{subsection}{2}{\z@}{7pt plus 2pt minus 1pt}{2pt}{\small\sffamily\bfseries\color{ink}}}
+\renewcommand\refname{\normalsize\sffamily\bfseries\color{secblue} References}
+\makeatother
+
+\newcommand{\tbd}{\textcolor{muted}{TBD}}
+
+\begin{document}
+{\Large\sffamily\bfseries\color{secblue} Experimental Blueprint: Outcome-Only Agentic MIL}\\[2pt]
+{\small\textcolor{ourfr}{Nguyen Thanh Do, 27 December 2026 \quad$\cdot$\quad Reference Draft (Experimental Setup, Placeholder Results, and Baseline Protocols)}}
+
+\section{Experimental Setup}
+
+\subsection{Data}
+\textbf{Training and validation.} Final corpus counts are pending export, following the same balanced, length-matched, shortcut-gated curation protocol as before but scaled to larger clean pools across two distinct multi-agent systems: Magentic-One (evaluated on WW-HC and TE-M1) and CaptainAgent (evaluated on WW-AG and TE-Cap). For each system, training trajectories are paired with a disjoint held-out mixed-outcome validation split drawn from non-overlapping tasks. Both training and validation observe binary trajectory outcomes only, with zero step-level annotations and zero task overlap with any evaluation benchmark.
+
+\textbf{Zero-shot OOD evaluation.} We evaluate across all four splits of two independent multi-agent failure-attribution benchmarks (Table~\ref{tab:data}): Who\&When Hand-Crafted (WW-HC, $n{=}58$, Magentic-One) and Algorithm-Generated (WW-AG, $n{=}126$, CaptainAgent) \cite{zhang2025whowhen}, together with TraceElephant Magentic-One (TE-M1, $n{=}90$) and CaptainAgent (TE-Cap, $n{=}85$) \cite{chen2026traceelephant}. Every test trajectory is a failed execution annotated with a single ground-truth earliest erroneous step $t^\star$. All training and evaluation trajectories pass through a unified, lossless text standardization that strips framework artifacts and attaches immediate environment observations (including local screenshot OCR for Magentic-One browser steps and terminal output for CaptainAgent steps) without leaking future agent turns.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{3.5pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+Dataset & Role & Tasks & Traj. & Pass/Fail & Steps (Med/Mean) \\
+\midrule
+Synthetic Magentic-One (curated) & Train (outcomes) & \tbd & \tbd & \tbd & \tbd \\
+Synthetic Magentic-One (held-out) & Val (outcomes) & \tbd & \tbd & \tbd & \tbd \\
+Synthetic CaptainAgent (curated) & Train (outcomes) & \tbd & \tbd & \tbd & \tbd \\
+Synthetic CaptainAgent (held-out) & Val (outcomes) & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+Who\&When Hand-Crafted (WW-HC) \cite{zhang2025whowhen} & OOD Test & 58 & 58 & 0/58 & 31.5 / 50.6 \\
+Who\&When Algorithm-Generated (WW-AG) \cite{zhang2025whowhen} & OOD Test & 126 & 126 & 0/126 & 10.0 / 8.7 \\
+TraceElephant Magentic-One (TE-M1) \cite{chen2026traceelephant} & OOD Test & 90 & 90 & 0/90 & 28.0 / 29.3 \\
+TraceElephant CaptainAgent (TE-Cap) \cite{chen2026traceelephant} & OOD Test & 85 & 85 & 0/85 & 13.0 / 20.5 \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Dataset statistics.} Training and validation splits observe binary trajectory outcomes only (counts pending final corpus export). Every OOD test trajectory is a failed run with a single ground-truth earliest error step $t^\star$.}
+\label{tab:data}
+\end{table}
+
+\subsection{Model and Optimization}
+We train cold-start models directly from open-weight checkpoints across two distinct model families: Qwen3.5-9B and Granite-4.2-8B (bfloat16, language-modeling head removed), equipped with LoRA adapters and a float32 step-scoring head. One system-matched model is trained per multi-agent system and backbone (Magentic-One model evaluated on WW-HC and TE-M1; CaptainAgent model evaluated on WW-AG and TE-Cap). Context windows cover up to 16{,}384 tokens during training and 48{,}000 tokens at evaluation with 60/40 head--tail per-step truncation (1{,}536-token step cap). Exact locked pooling, loss, and optimizer hyperparameters will be finalized after method design ablations; final reported numbers average three random seeds.
+
+\subsection{Baselines}
+Alongside heuristics (First-Step and Uniform Random), we compare against three baseline families across WW-HC ($n{=}58$), WW-AG ($n{=}126$), TE-M1 ($n{=}90$), and TE-Cap ($n{=}85$). Full technical details and comparison protocols for every non-prompting baseline appear in Appendix~\ref{app:baselines}.
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{LLM Prompting Methods:} All-at-Once and Step-by-Step \cite{zhang2025whowhen}, SDBL \cite{sun2026sdbl}, ErrorProbe \cite{li2026errorprobe}, RAFFLES \cite{zhu2026raffles}, and CHIEF \cite{wang2026chief}. All six prompting baselines are reproduced under a unified evaluation harness using GPT-5.6 Luna and provided with the ground-truth task answer at inference.
+  \item \textbf{Step-Supervised Methods:} Quoted reference upper bounds trained with explicit step-level root-cause annotations---AgenTracer \cite{zhang2026agentracer}, StepFinder \cite{zhu2026stepfinder}, ASCon \cite{jiang2026ascon}, and ReCast (9B and 27B) \cite{jin2026recast}. StepFinder, ASCon, and ReCast are trained on ReCast-2K and evaluate WW-AG on its 124-trajectory model-step subset (excluding two trajectories whose ground-truth label falls on a terminal execution step), whereas all methods we evaluate use all 126 WW-AG trajectories.
+  \item \textbf{Zero-Step-Label / Outcome-Only Methods:} Controlled reproductions trained or evaluated on the exact same two backbones (Qwen3.5-9B and Granite-4.2-8B), training corpora, and standardized test splits without step-level labels or inference-time ground-truth answers---MASPrism (training-free prefill signals) \cite{liu2026masprism}, Progress Advantage (training-free policy-versus-reference log-probability ratio) \cite{oh2026progress}, OAT (Neural CDE fitted on passing trajectories only) \cite{yeh2026oat}, SOAP (spectral reference subspace fitted on failing trajectories only) \cite{do2026soap}, Implicit PRM (generative log-likelihood-ratio outcome reward model) \cite{yuan2025implicitprm}, TIPS (generative chain-of-thought process reward model trained via outcome-only GRPO) \cite{fan2026tips}, and our best locked outcome-only MIL model.
+\end{itemize}
+
+\subsection{Evaluation Metrics}
+On all four benchmarks, each failed trajectory has a single ground-truth earliest erroneous step $t^\star$. Given the step ranking induced by a method's blame scores, we report \textbf{Top-$K$ Accuracy} (Hit@$K$, in \%) for $K \in \{1, 3, 5\}$---the percentage of failed trajectories in which $t^\star$ appears among the $K$ highest-ranked steps.
+
+\section{Results}
+
+\textbf{Top-1 failure attribution accuracy.} Table~\ref{tab:results} provides the primary Top-1 comparison across WW-HC, WW-AG, TE-M1, and TE-Cap, placing our locked single-pass model alongside heuristics, GPT-5.6 Luna prompting methods (with ground-truth answers), step-supervised upper bounds, and controlled zero-step-label baselines across both Qwen3.5-9B and Granite-4.2-8B.
+
+\begin{table}[htbp]
+\centering\setlength{\tabcolsep}{5pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llccccc@{}}
+\toprule
+Method & Backbone & w/ GT & WW-HC & WW-AG & TE-M1 & TE-Cap \\
+ &  &  & ($n{=}58$) & ($n{=}126$) & ($n{=}90$) & ($n{=}85$) \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Heuristics}} \\
+First-Step & --- & No & \tbd & \tbd & \tbd & \tbd \\
+Uniform Random & --- & No & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{LLM Prompting Methods}} \\
+All-at-Once$^\dagger$ \cite{zhang2025whowhen} & GPT-5.6 Luna & Yes & \tbd & \tbd & \tbd & \tbd \\
+Step-by-Step$^\dagger$ \cite{zhang2025whowhen} & GPT-5.6 Luna & Yes & \tbd & \tbd & \tbd & \tbd \\
+SDBL$^\dagger$ \cite{sun2026sdbl} & GPT-5.6 Luna & Yes & \tbd & \tbd & \tbd & \tbd \\
+ErrorProbe$^\dagger$ \cite{li2026errorprobe} & GPT-5.6 Luna & Yes & \tbd & \tbd & \tbd & \tbd \\
+RAFFLES$^\dagger$ \cite{zhu2026raffles} & GPT-5.6 Luna & Yes & \tbd & \tbd & \tbd & \tbd \\
+CHIEF$^\dagger$ \cite{wang2026chief} & GPT-5.6 Luna & Yes & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Step-Supervised Methods}} \\
+AgenTracer \cite{zhang2026agentracer} & Qwen3-8B & No & \tbd & \tbd & --- & --- \\
+StepFinder (ReCast-2K) \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & No & \tbd & \tbd & \tbd & \tbd \\
+ASCon (ReCast-2K) \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & No & \tbd & \tbd & \tbd & \tbd \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+ReCast (ReCast-2K) \cite{jin2026recast} & Qwen3.5-27B & No & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods (Controlled, Qwen3.5-9B)}} \\
+MASPrism$^\dagger$ \cite{liu2026masprism} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+Progress Advantage$^\dagger$ \cite{oh2026progress} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+OAT$^\dagger$ \cite{yeh2026oat} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+SOAP$^\dagger$ \cite{do2026soap} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+Implicit PRM$^\dagger$ \cite{yuan2025implicitprm} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+TIPS$^\dagger$ \cite{fan2026tips} & Qwen3.5-9B & No & \tbd & \tbd & \tbd & \tbd \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \textbf{No} & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{7}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods (Controlled, Granite-4.2-8B)}} \\
+MASPrism$^\dagger$ \cite{liu2026masprism} & Granite-4.2-8B & No & \tbd & \tbd & \tbd & \tbd \\
+Progress Advantage$^\dagger$ \cite{oh2026progress} & Granite-4.2-8B & No & \tbd & \tbd & \tbd & \tbd \\
+OAT$^\dagger$ \cite{yeh2026oat} & Granite-4.2-8B & No & \tbd & \tbd & \tbd & \tbd \\
+SOAP$^\dagger$ \cite{do2026soap} & Granite-4.2-8B & No & \tbd & \tbd & \tbd & \tbd \\
+Implicit PRM$^\dagger$ \cite{yuan2025implicitprm} & Granite-4.2-8B & No & \tbd & \tbd & \tbd & \tbd \\
+TIPS$^\dagger$ \cite{fan2026tips} & Granite-4.2-8B & No & \tbd & \tbd & \tbd & \tbd \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Granite-4.2-8B} & \textbf{No} & \tbd & \tbd & \tbd & \tbd \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Top-1 failure attribution accuracy (\%) across full Who\&When and TraceElephant (placeholder).} ``w/ GT'' indicates whether the ground-truth task answer is provided at inference. $^\dagger$Reproduced on identical standardized splits (and identical outcome-only training corpora where applicable); unmarked step-supervised rows are quoted from the cited papers (ReCast-2K rows evaluate WW-AG on its 124-trajectory model-step subset). Progress Advantage pairs each policy with its pre-RL base checkpoint (Appendix~\ref{app:baselines}). Overall best per column will be set in bold and best zero-step-label method underlined.}
+\label{tab:results}
+\end{table}
+
+\clearpage
+\textbf{Accuracy at $K$.} Table~\ref{tab:topk} reports Top-1, Top-3, and Top-5 ranking accuracy across all four benchmarks for every ranking-capable method; generative prompting judges and TIPS emit binary or single-step predictions rather than continuous per-step rankings and are therefore evaluated in Table~\ref{tab:results}.
+
+\begin{table}[!htbp]
+\centering\setlength{\tabcolsep}{2.5pt}\renewcommand{\arraystretch}{1.04}
+\begin{tabular}{@{}llcccccccccccc@{}}
+\toprule
+Method & Backbone & \multicolumn{3}{c}{WW-HC (58)} & \multicolumn{3}{c}{WW-AG (126)} & \multicolumn{3}{c}{TE-M1 (90)} & \multicolumn{3}{c}{TE-Cap (85)} \\
+\cmidrule(lr){3-5}\cmidrule(lr){6-8}\cmidrule(lr){9-11}\cmidrule(lr){12-14}
+ &  & T1 & T3 & T5 & T1 & T3 & T5 & T1 & T3 & T5 & T1 & T3 & T5 \\
+\midrule
+Uniform Random & --- & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{14}{@{}l}{\emph{Step-Supervised Methods (ReCast-2K)}} \\
+StepFinder \cite{zhu2026stepfinder,jin2026recast} & Qwen3-Emb-0.6B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+ASCon \cite{jiang2026ascon,jin2026recast} & Qwen3.5-27B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+ReCast \cite{jin2026recast} & Qwen3.5-9B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+ReCast \cite{jin2026recast} & Qwen3.5-27B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{14}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods (Controlled, Qwen3.5-9B)}} \\
+MASPrism$^\dagger$ \cite{liu2026masprism} & Qwen3.5-9B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Progress Advantage$^\dagger$ \cite{oh2026progress} & Qwen3.5-9B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+OAT$^\dagger$ \cite{yeh2026oat} & Qwen3.5-9B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+SOAP$^\dagger$ \cite{do2026soap} & Qwen3.5-9B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Implicit PRM$^\dagger$ \cite{yuan2025implicitprm} & Qwen3.5-9B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Qwen3.5-9B} & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\midrule
+\multicolumn{14}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Methods (Controlled, Granite-4.2-8B)}} \\
+MASPrism$^\dagger$ \cite{liu2026masprism} & Granite-4.2-8B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Progress Advantage$^\dagger$ \cite{oh2026progress} & Granite-4.2-8B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+OAT$^\dagger$ \cite{yeh2026oat} & Granite-4.2-8B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+SOAP$^\dagger$ \cite{do2026soap} & Granite-4.2-8B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+Implicit PRM$^\dagger$ \cite{yuan2025implicitprm} & Granite-4.2-8B & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\rowcolor{rowgray}\textbf{Ours} & \textbf{Granite-4.2-8B} & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd & \tbd \\
+\bottomrule
+\end{tabular}
+\caption{\textbf{Top-1, Top-3, and Top-5 ranking accuracy (\%) across full Who\&When and TraceElephant (placeholder).} T1, T3, and T5 denote Top-1, Top-3, and Top-5 accuracy. $^\dagger$Reproduced under controlled backbones and data; unmarked step-supervised rows are quoted from \cite{jin2026recast} (WW-AG evaluated on its 124-trajectory subset). Progress Advantage uses each policy paired with its base checkpoint.}
+\label{tab:topk}
+\end{table}
+
+\vspace{4pt}
+\begin{thebibliography}{16}\setlength{\itemsep}{0.5pt}\scriptsize
+\bibitem{chen2026traceelephant} M.~Chen et al., \emph{Seeing the Whole Elephant: A Benchmark for Failure Attribution in LLM-based Multi-Agent Systems (TraceElephant)}, ACL 2026, arXiv:2604.22708.
+\bibitem{do2026soap} N.-T.~Do, J.~Fang, B.~Li, Z.~Fang, and S.~Du, \emph{Can Failed Trajectories Reveal Where Agents Go Wrong? Agentic Failure Attribution Without Step-Level Labels (SOAP)}, arXiv:2610.13105, 2026.
+\bibitem{fan2026tips} S.~Fan, X.~Cong, Z.~Zhang, H.~Chen, and Y.~Lin, \emph{Inducing Process Supervision from Outcome-Only Reinforcement Learning (TIPS)}, arXiv:2609.36641, 2026.
+\bibitem{jiang2026ascon} S.~Jiang et al., \emph{ASCon: A Direction-Aware Reciprocal Agent--Step Contextualization Model for Failure Attribution in Multi-Agent Systems}, arXiv:2608.10646, 2026.
+\bibitem{jin2026recast} W.~Jin et al., \emph{ReCast: Attribution-Oriented Step Representation Learning for LLM-Based Agent Systems}, ICLR 2027, arXiv:2610.11334, 2026.
+\bibitem{li2026errorprobe} J.~Li, E.~Yilmaz, B.~Chen, and T.~Le, \emph{ErrorProbe: Self-Improving Semantic Failure Attribution for Multi-Agent Systems}, Findings of ACL 2026, arXiv:2604.17658.
+\bibitem{liu2026masprism} Y.~Liu et al., \emph{MASPrism: Lightweight Failure Attribution for Multi-Agent Systems Using Prefill-Stage Signals}, arXiv:2605.07509, 2026.
+\bibitem{oh2026progress} C.~Oh, W.~Li, S.~Park, S.~Yeh, T.~Mallick, and S.~Li, \emph{Neglected Free Lunch from Post-training: Progress Advantage for LLM Agents}, NeurIPS 2026, arXiv:2606.26080.
+\bibitem{sun2026sdbl} K.~Sun et al., \emph{Scope Delineation Before Localization: A Two-Stage Framework for Enhancing Failure Attribution in Multi-Agent Systems}, AAAI 2026, pp.~33108--33116.
+\bibitem{wang2026chief} Y.~Wang et al., \emph{From Flat Logs to Causal Graphs: Hierarchical Failure Attribution for LLM-Based Multi-Agent Systems}, arXiv:2602.23701, 2026.
+\bibitem{yeh2026oat} S.~Yeh et al., \emph{Tracing Agentic Failure from the Flow of Success}, arXiv:2607.12747, 2026.
+\bibitem{yuan2025implicitprm} L.~Yuan et al., \emph{Free Process Rewards without Process Labels}, ICML 2025, pp.~73511--73525, arXiv:2412.01981.
+\bibitem{zhang2025whowhen} S.~Zhang et al., \emph{Which Agent Causes Task Failures and When? On Automated Failure Attribution of LLM Multi-Agent Systems (Who\&When)}, ICML 2025, arXiv:2505.00212.
+\bibitem{zhang2026agentracer} G.~Zhang et al., \emph{AgenTracer: Who Is Inducing Failure in the LLM Agentic Systems?}, ICLR 2026, pp.~11377--11399.
+\bibitem{zhu2026raffles} C.~Zhu et al., \emph{RAFFLES: Reasoning-based Attribution of Faults for LLM Systems}, EACL 2026.
+\bibitem{zhu2026stepfinder} T.~Zhu et al., \emph{StepFinder: A Temporal Semantic Framework for Failure Attribution in Multi-Agent Systems}, KDD 2026, pp.~6946--6957.
+\end{thebibliography}
+
+\clearpage
+\appendix
+\section{Non-Prompting Baselines and Comparison Protocols}
+\label{app:baselines}
+
+Table~\ref{tab:baseline_protocols} summarizes the supervision regime, scoring mechanism, inference mode, ranking support, and comparison protocol for every non-prompting baseline in Tables~\ref{tab:results}--\ref{tab:topk}.
+
+\begin{center}
+\footnotesize\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.12}
+\begin{tabularx}{\linewidth}{@{}
+  >{\raggedright\arraybackslash}p{2.45cm}
+  >{\raggedright\arraybackslash}p{2.15cm}
+  >{\raggedright\arraybackslash}p{4.85cm}
+  c
+  >{\raggedright\arraybackslash}X@{}}
+\toprule
+Method & Supervision & Mechanism and Inference & Top-$K$ & Comparison Protocol \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Step-Supervised Reference Baselines (Quoted)}} \\
+AgenTracer \cite{zhang2026agentracer} & Step-level root-cause labels (TracerTraj) & Generative GRPO-trained 8B attributor that outputs a reasoning trace and a single predicted failure step. & No & Quoted on WW-HC and WW-AG from \cite{zhang2026agentracer,jin2026recast}; TraceElephant results not reported. \\
+\addlinespace[2pt]
+StepFinder \cite{zhu2026stepfinder} & Step-level labels (ReCast-2K) & Temporal semantic sequence model trained over frozen step text embeddings (Qwen3-Emb-0.6B); single pass. & Yes & Quoted across all four splits from \cite{jin2026recast} (WW-AG evaluated on 124-trajectory model-step subset). \\
+\addlinespace[2pt]
+ASCon \cite{jiang2026ascon} & Step and agent labels (ReCast-2K) & Direction-aware reciprocal agent--step graph attention over frozen Qwen3.5-27B embeddings; single pass. & Yes & Quoted across all four splits from \cite{jin2026recast} (ReCast-2K re-trained setting; WW-AG $n{=}124$). \\
+\addlinespace[2pt]
+ReCast \cite{jin2026recast} & Step-level root-cause labels (ReCast-2K) & Bidirectional Transformer over multi-layer frozen hidden states (Qwen3.5-9B / 27B) with success-mean centering; single pass. & Yes & Quoted at both same-scale 9B and 27B across all four splits from \cite{jin2026recast} (WW-AG $n{=}124$; ReCast-2K unreleased). \\
+\midrule
+\multicolumn{5}{@{}l}{\emph{Zero-Step-Label / Outcome-Only Baselines (Controlled on Qwen3.5-9B and Granite-4.2-8B)}} \\
+MASPrism \cite{liu2026masprism} & None (training-free) & Extracts internal prefill-stage representation signals directly from the frozen backbone; single forward pass. & Yes & Reproduced on both backbones across all four standardized splits with zero training data. \\
+\addlinespace[2pt]
+Progress Advantage \cite{oh2026progress} & None (training-free; needs pre-RL $\pi_{\mathrm{ref}}$) & Stochastic-MDP advantage $\beta\log\frac{\tilde{\pi}^\ast(a_t\mid s_t)}{\pi_{\mathrm{ref}}(a_t\mid s_t)}$ over agent action tokens; predicts $\arg\min_t \hat{r}_t$. Two forward passes (policy + base). & Yes & Reproduced on both backbones using official checkpoint pairs (Qwen3.5-9B / Qwen3.5-9B-Base and Granite-4.2-8B / Granite-4.1-8B-Base); environment tokens masked; fixed per-step mean aggregation (no per-split tuning). \\
+\addlinespace[2pt]
+OAT \cite{yeh2026oat} & Passing trajectories only (0 step labels) & Neural CDE modeling hidden-state dynamics of successful runs; flags steps deviating from normal flow; single pass. & Yes & Reproduced on both backbones using only the passing trajectories of each system's curated training corpus. \\
+\addlinespace[2pt]
+SOAP \cite{do2026soap} & Failing trajectories only (0 step labels) & Spectral reference subspace fitted on failing hidden states; attributes error via spectral projection residual; single pass. & Yes & Reproduced on both backbones using only the failing trajectories of each system's curated training corpus. \\
+\addlinespace[2pt]
+Implicit PRM \cite{yuan2025implicitprm} & Binary trajectory outcomes (same as ours) & Generative ORM parameterized as $r_\theta(\tau){=}\sum_t \beta\log\frac{\pi_\theta(s_t\mid x,s_{<t})}{\pi_{\mathrm{ref}}(s_t\mid x,s_{<t})}$, trained via binary cross-entropy (or paired DPO); 1--2 passes. & Yes & Reproduced on both backbones using identical mixed-outcome corpora; reference initialized at starting backbone and cached; environment tokens masked; evaluated via raw and length-normalized $-\Delta r_t$. \\
+\addlinespace[2pt]
+TIPS \cite{fan2026tips} & Binary trajectory outcomes via GRPO & Generative CoT PRM outputting reasoning, JSON binary step labels, and final verdict, rewarded solely by $\mathbb{I}[\hat{D}{=}D]$; predicts first step labeled 0. Slow autoregressive CoT. & No & Reproduced on both backbones via outcome-only LoRA-GRPO on each system's training corpus (matching TIPS agent prompt and binary reward, capped CoT length); Top-1 only; also checked against released TIPS-Qwen3-4B-Thinking-Agent. \\
+\bottomrule
+\end{tabularx}
+\captionof{table}{\textbf{Summary of non-prompting baselines and controlled comparison protocols.} Controlled baselines share the exact same backbones (Qwen3.5-9B and Granite-4.2-8B), training corpora, and standardized evaluation splits as our model.}
+\label{tab:baseline_protocols}
+\end{center}
+
+\textbf{Key protocol notes.}
+\begin{itemize}\setlength{\itemsep}{1.2pt}
+  \item \textbf{WW-AG sample count ($n{=}126$ vs.\ $n{=}124$).} Two WW-AG trajectories (files 14 and 59) carry a ground-truth error label on a terminal execution step rather than a model turn. ReCast filters out terminal steps under its model-only candidate contract and therefore drops both trajectories ($n{=}124$). Our standardized evaluation retains terminal steps on WW-AG and scores all 126 trajectories; quoted ReCast-2K rows note this scope difference in Tables~\ref{tab:results}--\ref{tab:topk}.
+  \item \textbf{Action-token masking for log-ratio baselines.} Both Progress Advantage and Implicit PRM operate on token log-probability ratios over agent actions. To avoid penalizing unmodeled external observations in stochastic multi-agent logs, environment and tool-output spans are masked so log-ratios are computed strictly on agent-generated tokens.
+  \item \textbf{Inference paradigm and ranking asymmetry.} Single-pass representation models (ReCast, ASCon, StepFinder, MASPrism, OAT, SOAP, and Ours) and log-ratio scorers (Progress Advantage and Implicit PRM) produce continuous per-step scores in 1--2 forward passes and appear in both Tables~\ref{tab:results} and \ref{tab:topk}. Generative chain-of-thought methods (LLM prompting baselines and TIPS) emit discrete step verdicts via multi-thousand-token generation and appear in Table~\ref{tab:results}.
+\end{itemize}
+
+\end{document}

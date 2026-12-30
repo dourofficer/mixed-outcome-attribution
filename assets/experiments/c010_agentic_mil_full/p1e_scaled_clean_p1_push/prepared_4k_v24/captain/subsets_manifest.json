@@ -1,0 +1,407 @@
+{
+  "system": "captain",
+  "mixed_cap_per_class_per_task": 6,
+  "nonmixed_cap_per_task": 2,
+  "val_cap_per_class_per_task": 3,
+  "target_total": 4000,
+  "val_target_total": 440,
+  "train_source_max_traces": {
+    "bigcodebench": 200
+  },
+  "val_source_max_traces": {
+    "bigcodebench": 24
+  },
+  "corpora": [
+    "../multi-step-synthetic/trajectories-v3.1-captain-rc1",
+    "../multi-step-synthetic/trajectories-v3-captain"
+  ],
+  "n_raw_train_combined": 10336,
+  "n_clean_train_pool": 8134,
+  "n_raw_val": 729,
+  "n_clean_val": 440,
+  "raw_topup_stats": {
+    "n_done_dirs_scanned": 18408,
+    "n_stage1_passed": 6701,
+    "n_stage2_candidates": 2324,
+    "n_accepted_extra": 2149,
+    "accepted_by_source_fail_pass": {
+      "dabench": [
+        39,
+        84
+      ],
+      "databench": [
+        81,
+        119
+      ],
+      "databench_xlsx": [
+        122,
+        73
+      ],
+      "dsqa": [
+        37,
+        37
+      ],
+      "frames": [
+        15,
+        78
+      ],
+      "kramabench": [
+        53,
+        101
+      ],
+      "musique": [
+        287,
+        357
+      ],
+      "qasper_pdf": [
+        75,
+        122
+      ],
+      "scibench": [
+        109,
+        193
+      ],
+      "taskcraft": [
+        48,
+        40
+      ],
+      "webwalkerqa": [
+        47,
+        32
+      ]
+    },
+    "drop_counts": {
+      "already_in_exported": 5497,
+      "cap_ineligible_v22": 152,
+      "dup_across_roots": 87,
+      "giveup_ending": 466,
+      "harness_crash": 187,
+      "harness_crash_te_cap": 23,
+      "judge_parse_or_disputed": 467,
+      "missing_files": 237,
+      "non_strict_or_unagreed": 162,
+      "pruned_unpairable_before_stage2": 4377,
+      "rollout_or_grade_err": 206,
+      "timeout": 3167,
+      "ultra_short_lt5": 1231
+    }
+  },
+  "train_drop_counts": {
+    "cap_ineligible_fail": 706,
+    "cap_ineligible_pass": 518,
+    "captain_team_hash_mismatch": 7,
+    "excl_src_da_code": 350,
+    "excl_src_mbpp_plus": 221,
+    "excl_src_tablebench": 352,
+    "infra_crash": 48
+  },
+  "val_drop_counts": {
+    "cap_ineligible": 129,
+    "excl_src_da_code": 30,
+    "excl_src_mbpp_plus": 26,
+    "excl_src_tablebench": 26,
+    "infra_crash": 1
+  },
+  "selection_diag": {
+    "s1_uncapped_pairs": 2226,
+    "s1_total_pairs": 2326,
+    "s15_same_source_pairs_added": 0,
+    "fallback_pairs_added": {}
+  },
+  "render_stats": {
+    "n_dropped_term": 0,
+    "n_dup_sel_dropped": 0,
+    "n_merged_ct": 13370,
+    "n_orch_ct_stripped": 6,
+    "n_sel_ct_dropped": 4,
+    "n_standalone_ct": 0,
+    "n_trailing_term_stripped": 0,
+    "te_cap_ok": 2801,
+    "train_cache_hits": 1199,
+    "val_cache_hits": 246,
+    "ww_sliced_multi_gc": 605
+  },
+  "scaled_audit": {
+    "n_traces": 4000,
+    "n_pass": 2000,
+    "n_fail": 2000,
+    "n_unique_tasks": 1673,
+    "avg_traces_per_task": 2.391,
+    "n_shared_pass_fail_tasks": 449,
+    "mixed_trace_frac": 0.6172,
+    "n_1to1_pairs": 835,
+    "n_multi_view_tasks": 0,
+    "len_only_auroc": 0.512,
+    "timeout_only_auroc": 0.5,
+    "timeout_pass_fail": [
+      0,
+      0
+    ],
+    "source_only_auroc": 0.5,
+    "serp_only_auroc": 0.5,
+    "view_counts": {
+      "te_cap_view": 1994,
+      "ww_ag_view_merged": 2006
+    },
+    "per_source_fail_pass": {
+      "bigcodebench": [
+        86,
+        86
+      ],
+      "dabench": [
+        54,
+        54
+      ],
+      "databench": [
+        181,
+        181
+      ],
+      "databench_xlsx": [
+        266,
+        266
+      ],
+      "dsqa": [
+        102,
+        102
+      ],
+      "frames": [
+        264,
+        264
+      ],
+      "kramabench": [
+        77,
+        77
+      ],
+      "musique": [
+        523,
+        523
+      ],
+      "qasper_pdf": [
+        78,
+        78
+      ],
+      "scibench": [
+        229,
+        229
+      ],
+      "taskcraft": [
+        65,
+        65
+      ],
+      "webwalkerqa": [
+        75,
+        75
+      ]
+    },
+    "per_serp_fail_pass": {
+      "no_serp": [
+        2000,
+        2000
+      ]
+    }
+  },
+  "scaled_raw_audit": {
+    "n_traces": 4000,
+    "n_pass": 2000,
+    "n_fail": 2000,
+    "n_unique_tasks": 1673,
+    "avg_traces_per_task": 2.391,
+    "n_shared_pass_fail_tasks": 449,
+    "mixed_trace_frac": 0.6172,
+    "n_1to1_pairs": 835,
+    "n_multi_view_tasks": 0,
+    "len_only_auroc": 0.4911,
+    "timeout_only_auroc": 0.5,
+    "timeout_pass_fail": [
+      0,
+      0
+    ],
+    "source_only_auroc": 0.5,
+    "serp_only_auroc": 0.5,
+    "view_counts": {},
+    "per_source_fail_pass": {
+      "bigcodebench": [
+        86,
+        86
+      ],
+      "dabench": [
+        54,
+        54
+      ],
+      "databench": [
+        181,
+        181
+      ],
+      "databench_xlsx": [
+        266,
+        266
+      ],
+      "dsqa": [
+        102,
+        102
+      ],
+      "frames": [
+        264,
+        264
+      ],
+      "kramabench": [
+        77,
+        77
+      ],
+      "musique": [
+        523,
+        523
+      ],
+      "qasper_pdf": [
+        78,
+        78
+      ],
+      "scibench": [
+        229,
+        229
+      ],
+      "taskcraft": [
+        65,
+        65
+      ],
+      "webwalkerqa": [
+        75,
+        75
+      ]
+    },
+    "per_serp_fail_pass": {
+      "no_serp": [
+        2000,
+        2000
+      ]
+    }
+  },
+  "val_audit": {
+    "n_traces": 440,
+    "n_pass": 220,
+    "n_fail": 220,
+    "n_unique_tasks": 112,
+    "avg_traces_per_task": 3.929,
+    "n_shared_pass_fail_tasks": 112,
+    "mixed_trace_frac": 1.0,
+    "n_1to1_pairs": 210,
+    "n_multi_view_tasks": 0,
+    "len_only_auroc": 0.5066,
+    "timeout_only_auroc": 0.5,
+    "timeout_pass_fail": [
+      0,
+      0
+    ],
+    "source_only_auroc": 0.5,
+    "serp_only_auroc": 0.5,
+    "view_counts": {
+      "te_cap_view": 440
+    },
+    "per_source_fail_pass": {
+      "bigcodebench": [
+        11,
+        11
+      ],
+      "dabench": [
+        6,
+        6
+      ],
+      "databench": [
+        20,
+        20
+      ],
+      "databench_xlsx": [
+        21,
+        21
+      ],
+      "dsqa": [
+        6,
+        6
+      ],
+      "frames": [
+        55,
+        55
+      ],
+      "kramabench": [
+        4,
+        4
+      ],
+      "musique": [
+        57,
+        57
+      ],
+      "qasper_pdf": [
+        3,
+        3
+      ],
+      "scibench": [
+        28,
+        28
+      ],
+      "taskcraft": [
+        3,
+        3
+      ],
+      "webwalkerqa": [
+        6,
+        6
+      ]
+    },
+    "per_serp_fail_pass": {
+      "no_serp": [
+        220,
+        220
+      ]
+    }
+  },
+  "paired_batch_audit": {
+    "batch_size": 16,
+    "n_batches": 250,
+    "n_total_pairs": 2000,
+    "n_same_task_pairs": 835,
+    "same_task_pair_frac": 0.4175,
+    "n_same_source_pairs": 2000,
+    "same_source_pair_frac": 1.0,
+    "mean_same_task_pairs_per_batch": 3.34,
+    "n_intra_batch_dups": 0
+  },
+  "modality_profile": {
+    "train": {
+      "n_traces": 4000,
+      "med_steps": 10,
+      "p90_steps": 34,
+      "web_frac": 0.542,
+      "file_frac": 0.4365,
+      "code_exec_frac": 0.9748
+    },
+    "val": {
+      "n_traces": 440,
+      "med_steps": 19,
+      "p90_steps": 48,
+      "web_frac": 0.5932,
+      "file_frac": 0.3932,
+      "code_exec_frac": 0.9909
+    }
+  },
+  "hygiene_audit": {
+    "train": {
+      "n_trailing_terminate_last": 0,
+      "n_host_path_hits": 0,
+      "n_raw_b64_hits": 0,
+      "min_scoreable_steps": 2,
+      "n_te_cap_orch_ct_defects": 0,
+      "n_te_cap_sel_ct_defects": 0
+    },
+    "val": {
+      "n_trailing_terminate_last": 0,
+      "n_host_path_hits": 0,
+      "n_raw_b64_hits": 0,
+      "min_scoreable_steps": 4,
+      "n_te_cap_orch_ct_defects": 0,
+      "n_te_cap_sel_ct_defects": 0
+    }
+  },
+  "zero_eval_overlap_verified": true,
+  "zero_val_overlap_verified": true,
+  "standardize_version": "StandardizeV2.4"
+}

@@ -310,19 +310,33 @@ def test_startup_quota_grace_retry_and_no_corruption_on_abort(tmp_path, monkeypa
 
 def test_find_competing_older_pending_filters_correctly(monkeypatch):
     fake_squeue = '\n'.join([
-        '100|alice|(Dependency)',
-        '101|bob|(JobHeldAdmin)',
-        '102|me|(Resources)',
-        '103|carol|(BeginTime)',
-        '104|dave|(Resources)',
-        '106|eve|(Priority)',
+        '100|alice|(Dependency)|gres/gpu:4',
+        '101|bob|(JobHeldAdmin)|gres/gpu:4',
+        '102|me|(Resources)|gres/gpu:4',
+        '103|carol|(BeginTime)|gres/gpu:4',
+        '104|dave|(Resources)|gres/gpu:4',
+        '106|eve|(Priority)|gres/gpu:3',
     ])
     monkeypatch.setattr(gpu_pool, 'slurm_out', lambda _cmd, timeout=15: fake_squeue)
-    # Standby 105: only dave (104, Resources) is an older competing eligible pending job!
+    # Standby 105: only dave (104, Resources, 4 GPUs) is an older competing eligible pending job.
     comp = gpu_pool.find_competing_older_pending('PH100q', 'me', '105')
-    assert comp == [{'job_id': '104', 'user': 'dave', 'reason': '(Resources)'}]
+    assert comp == [{'job_id': '104', 'user': 'dave', 'reason': '(Resources)', 'gpus': 4}]
     # Standby 103: nobody older is competing.
     assert gpu_pool.find_competing_older_pending('PH100q', 'me', '103') == []
+
+    # GPU-count-aware check: releasing 3 GPUs on a full node (0 idle) -> 4-GPU dave cannot fit!
+    monkeypatch.setattr(gpu_pool, 'node_idle_gpus', lambda _n: 0)
+    assert gpu_pool.find_competing_older_pending('NH100q', 'me', '105', freeing_gpus=3, node='node07') == []
+    # But if 1 GPU is already idle on node07 (1 + 3 = 4), 4-GPU dave CAN fit and blocks rotation!
+    monkeypatch.setattr(gpu_pool, 'node_idle_gpus', lambda _n: 1)
+    assert gpu_pool.find_competing_older_pending('NH100q', 'me', '105', freeing_gpus=3, node='node07') == [
+        {'job_id': '104', 'user': 'dave', 'reason': '(Resources)', 'gpus': 4},
+    ]
+    # And for standby 107 on a full node (0 idle) releasing 3 GPUs: dave (4) skipped, eve (3) blocks!
+    monkeypatch.setattr(gpu_pool, 'node_idle_gpus', lambda _n: 0)
+    assert gpu_pool.find_competing_older_pending('NH100q', 'me', '107', freeing_gpus=3, node='node07') == [
+        {'job_id': '106', 'user': 'eve', 'reason': '(Priority)', 'gpus': 3},
+    ]
 
 
 def test_soft_rotation_waits_for_active_preserves_queue_and_respects_gates(tmp_path, monkeypatch):
@@ -355,7 +369,7 @@ def test_soft_rotation_waits_for_active_preserves_queue_and_respects_gates(tmp_p
     monkeypatch.setenv('SLURM_JOB_ID', '3000')
     monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '0')
     monkeypatch.setattr(gpu_pool, 'get_job_info', lambda jid: {'job_id': str(jid), 'state': 'PENDING'})
-    monkeypatch.setattr(gpu_pool, 'find_competing_older_pending', lambda _p, _u, _s: [])
+    monkeypatch.setattr(gpu_pool, 'find_competing_older_pending', lambda *_a, **_k: [])
 
     args = gpu_pool.build_parser().parse_args([
         '--base-dir', str(base_dir), 'run', str(sdir), '--poll-interval', '0.05', '--skip-quota-check',
@@ -392,7 +406,7 @@ def test_soft_rotation_postponed_on_competing_job_or_missing_standby(tmp_path, m
     monkeypatch.setattr(gpu_pool, 'get_job_info', lambda jid: {'job_id': str(jid), 'state': 'PENDING'})
     monkeypatch.setattr(
         gpu_pool, 'find_competing_older_pending',
-        lambda _p, _u, _s: [{'job_id': '4002', 'user': 'other', 'reason': '(Resources)'}],
+        lambda *_a, **_k: [{'job_id': '4002', 'user': 'other', 'reason': '(Resources)', 'gpus': 1}],
     )
 
     orig_sleep = time.sleep
@@ -418,7 +432,7 @@ def test_soft_rotation_postponed_on_competing_job_or_missing_standby(tmp_path, m
     # Case 2: Missing/dead standby (ensure_standby returns error) -> refuses to exit for rotation!
     ticks['n'] = 0
     monkeypatch.setattr(gpu_pool, 'get_job_info', lambda jid: {'job_id': str(jid), 'state': 'NOT_IN_QUEUE'})
-    monkeypatch.setattr(gpu_pool, 'find_competing_older_pending', lambda _p, _u, _s: [])
+    monkeypatch.setattr(gpu_pool, 'find_competing_older_pending', lambda *_a, **_k: [])
     monkeypatch.setattr(gpu_pool, 'submit_sbatch', lambda *_a, **_k: (_ for _ in ()).throw(OSError('sbatch down')))
     monkeypatch.setattr(gpu_pool.shutil, 'which', lambda x: f'/usr/bin/{x}')
     rc2 = gpu_pool.cmd_run(args)
@@ -481,3 +495,154 @@ def test_periodic_standby_health_check_recreates_missing_standby(tmp_path, monke
     assert gpu_pool.cmd_run(args) == 143
     assert submitted == ['5000']
     assert gpu_pool.read_json(sdir / 'jobs.json')['standby_job_id'] == '5002'
+
+
+def test_depth2_standby_chain_adoption_and_reverse_cancel(tmp_path, monkeypatch, capsys):
+    """Depth-2 chain tops up J3 behind J2, adopts J3 on J2 takeover without duplicating, and cancels tail-first on stop."""
+    base_dir = tmp_path / 'pool'
+    sdir = gpu_pool.session_path(base_dir, 'deep')
+    (sdir / 'queue').mkdir(parents=True)
+    (sdir / 'runs').mkdir(parents=True)
+    gpu_pool.atomic_write_json(sdir / 'spec.json', {
+        'name': 'deep', 'gpus': 3, 'model': 'H100', 'partitions': 'NH100q', 'node': 'node07',
+        'cpus': 12, 'memory': '96G', 'time_limit': 'UNLIMITED', 'rotate_after_days': 5.0,
+        'standby_enabled': True, 'standby_depth': 1,
+    })
+    gpu_pool.atomic_write_json(sdir / 'jobs.json', {'active_job_id': '6000', 'standby_job_id': '6001'})
+    gpu_pool.atomic_write_json(sdir / 'fallback.json', {'disabled': True})
+
+    submitted = []
+    next_id = iter(['6002', '6003'])
+
+    def fake_submit(spec, _sdir, _bdir, after_job=None):
+        jid = next(next_id)
+        submitted.append((jid, after_job))
+        return (jid, ['sbatch'])
+
+    monkeypatch.setattr(gpu_pool, 'submit_sbatch', fake_submit)
+    monkeypatch.setattr(gpu_pool, 'get_job_info', lambda jid: {'job_id': str(jid), 'state': 'PENDING'})
+    monkeypatch.setattr(gpu_pool.shutil, 'which', lambda x: f'/usr/bin/{x}')
+
+    # 1. `chain --depth 2` keeps existing 6001 and chains 6002 behind 6001!
+    assert gpu_pool.main(['--base-dir', str(base_dir), 'chain', 'deep', '--depth', '2']) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out['standby']['standby_chain'] == ['6001', '6002']
+    assert submitted == [('6002', '6001')]
+    jobs = gpu_pool.read_json(sdir / 'jobs.json')
+    assert jobs['standby_job_id'] == '6001'
+    assert jobs['standby_chain'] == ['6001', '6002']
+
+    # 2. When 6001 takes over, it adopts 6002 (no duplicate J3!) and chains 6003 behind 6002!
+    monkeypatch.setenv('SLURM_JOB_ID', '6001')
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '0,1,2')
+    monkeypatch.setattr(gpu_pool.time, 'sleep', lambda _s: os.kill(os.getpid(), signal.SIGTERM))
+    args = gpu_pool.build_parser().parse_args([
+        '--base-dir', str(base_dir), 'run', str(sdir), '--poll-interval', '0.02', '--skip-quota-check',
+    ])
+    assert gpu_pool.cmd_run(args) == 143
+    jobs2 = gpu_pool.read_json(sdir / 'jobs.json')
+    assert jobs2['active_job_id'] == '6001'
+    assert jobs2['standby_job_id'] == '6002'
+    assert jobs2['standby_chain'] == ['6002', '6003']
+    assert submitted == [('6002', '6001'), ('6003', '6002')]
+
+    # 3. `stop --drain` cancels standbys in REVERSE order (6003 before 6002) so 6003 never triggers!
+    cancelled = []
+    monkeypatch.setattr(gpu_pool, 'cancel_job', lambda jid: (cancelled.append(str(jid)) or True))
+    assert gpu_pool.main(['--base-dir', str(base_dir), 'stop', 'deep', '--drain']) == 0
+    assert cancelled == ['6003', '6002']
+    assert gpu_pool.read_json(sdir / 'jobs.json')['standby_chain'] == []
+
+
+def test_yield_to_and_tiered_yield_on_quota(tmp_path, monkeypatch):
+    """node14 (yield_to=[node06]) yields a100 (yield_on_quota=True), survives node07 rotation, and yields tail-first to node06."""
+    base_dir = tmp_path / 'pool'
+    gpu_pool.atomic_write_json(base_dir / 'config.json', {'max_gpus': 8})
+
+    def make_sess(name, gpus, active_id, chain, extra_spec=None):
+        sd = gpu_pool.session_path(base_dir, name)
+        (sd / 'queue').mkdir(parents=True)
+        (sd / 'runs').mkdir(parents=True)
+        sp_d = {
+            'name': name, 'gpus': gpus, 'model': 'H100', 'partitions': 'PH100q',
+            'cpus': 8, 'memory': '64G', 'time_limit': 'UNLIMITED', 'rotate_after_days': 0.0,
+            'standby_enabled': False,
+        }
+        if extra_spec:
+            sp_d.update(extra_spec)
+        gpu_pool.atomic_write_json(sd / 'spec.json', sp_d)
+        gpu_pool.atomic_write_json(sd / 'jobs.json', {
+            'active_job_id': active_id, 'standby_job_id': chain[0] if chain else None, 'standby_chain': chain,
+        })
+        gpu_pool.atomic_write_json(sd / 'fallback.json', {'disabled': True})
+        return sd
+
+    s_a100 = make_sess('a100', 2, '9001', [], {'yield_on_quota': True})
+    s_n14 = make_sess('node14', 4, '9100', ['9101', '9102'], {'yield_to': ['node06']})
+    s_n07 = make_sess('node07', 3, '9200', ['9201'])
+    s_n06 = make_sess('node06', 4, '9300', ['9301'])
+
+    live_jobs = {'9001', '9100', '9101', '9102', '9200', '9201', '9300', '9301'}
+    cancelled = []
+
+    def fake_info(jid):
+        return {'job_id': str(jid), 'state': 'RUNNING' if str(jid) in live_jobs else 'NOT_IN_QUEUE'}
+
+    def fake_cancel(jid):
+        cancelled.append(str(jid))
+        live_jobs.discard(str(jid))
+        return True
+
+    monkeypatch.setattr(gpu_pool, 'get_job_info', fake_info)
+    monkeypatch.setattr(gpu_pool, 'cancel_job', fake_cancel)
+    monkeypatch.setattr(gpu_pool.time, 'sleep', lambda _s: os.kill(os.getpid(), signal.SIGTERM))
+
+    # 1. node14 starts over quota (9 > 8): cancels a100 (9001), does NOT touch node07/node06, then passes quota (7 <= 8).
+    monkeypatch.setattr(gpu_pool, 'running_gpus', lambda _u: 9 if '9001' in live_jobs else 7)
+    monkeypatch.setenv('SLURM_JOB_ID', '9100')
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '0,1,2,3')
+    args14 = gpu_pool.build_parser().parse_args([
+        '--base-dir', str(base_dir), 'run', str(s_n14), '--poll-interval', '0.01', '--quota-grace', '0.2', '--skip-standby-chain',
+    ])
+    assert gpu_pool.cmd_run(args14) == 143
+    assert cancelled == ['9001']
+    assert '9100' in live_jobs
+
+    # 2. node07 rotates (momentary 10 > 8 self-teardown overlap): MUST NOT cancel node14!
+    cancelled.clear()
+    readings = iter([10, 7])
+    monkeypatch.setattr(gpu_pool, 'running_gpus', lambda _u: next(readings, 7))
+    monkeypatch.setenv('SLURM_JOB_ID', '9201')
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '0,1,2')
+    args07 = gpu_pool.build_parser().parse_args([
+        '--base-dir', str(base_dir), 'run', str(s_n07), '--poll-interval', '0.01', '--quota-grace', '0.2', '--skip-standby-chain',
+    ])
+    orig_sleep = time.sleep
+    ticks = {'n': 0}
+
+    def sleep_once_then_term(_s):
+        ticks['n'] += 1
+        if ticks['n'] >= 2:
+            os.kill(os.getpid(), signal.SIGTERM)
+        else:
+            orig_sleep(0.01)
+
+    monkeypatch.setattr(gpu_pool.time, 'sleep', sleep_once_then_term)
+    assert gpu_pool.cmd_run(args07) == 143
+    assert cancelled == []
+    assert '9100' in live_jobs
+
+    # 3. node06 starts: unconditionally cancels node14 standbys TAIL-FIRST (9102, 9101) then active (9100), marks .drain & clears chain!
+    cancelled.clear()
+    monkeypatch.setattr(gpu_pool, 'running_gpus', lambda _u: 11 if '9100' in live_jobs else 7)
+    monkeypatch.setenv('SLURM_JOB_ID', '9301')
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES', '0,1,2,3')
+    monkeypatch.setattr(gpu_pool.time, 'sleep', lambda _s: os.kill(os.getpid(), signal.SIGTERM))
+    args06 = gpu_pool.build_parser().parse_args([
+        '--base-dir', str(base_dir), 'run', str(s_n06), '--poll-interval', '0.01', '--quota-grace', '0.2', '--skip-standby-chain',
+    ])
+    assert gpu_pool.cmd_run(args06) == 143
+    assert cancelled == ['9102', '9101', '9100']
+    assert (s_n14 / '.drain').exists()
+    assert gpu_pool.read_json(s_n14 / 'jobs.json')['standby_chain'] == []
+    assert (s_a100 / '.drain').exists()

@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mas-failure-attribution-baselines"
+version = "0.1.0"
+description = "Self-contained prompting baselines for multi-agent failure attribution on Who&When and TraceElephant."
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "openai>=1.40.0",
+    "pyyaml>=6.0",
+    "tqdm>=4.66.0",
+]
+
+[project.optional-dependencies]
+rag = [
+    "faiss-cpu>=1.8.0",
+    "sentence-transformers>=3.0.0",
+]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[tool.setuptools]
+package-dir = {"baselines" = "."}
+packages = [
+    "baselines",
+    "baselines.shared",
+    "baselines.prompting",
+    "baselines.chief",
+    "baselines.errorprobe",
+    "baselines.raffles",
+    "baselines.sdbl",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
