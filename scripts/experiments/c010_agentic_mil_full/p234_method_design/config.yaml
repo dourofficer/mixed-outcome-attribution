@@ -1,0 +1,81 @@
+setup:
+  dataset:
+    - trajectories_v31_m1_rc1_v1
+    - trajectories_v31_captain_rc1_v1
+    - trajectories_v3_m1_v1
+    - trajectories_v3_captain_v2
+    - trajectories_v31_captain_raw_noncode_v1
+    - agentic_eval_benchmarks_v2
+  model: qwen35_9b_lora_longctx_v3
+  metric: agentic_topk_hit_v1
+
+params:
+  prepared_dir: assets/experiments/c010_agentic_mil_full/p234_method_design/prepared_4k_v25
+  train_seed: 20261228
+  num_epochs: 3
+  batch_size: 16
+  warmup_ratio: 0.10
+  max_grad_norm: 1.0
+  weight_decay: 0.05
+  init_head_bias: 0.0
+  interior_trim_steps: 2
+  kappa: 1.0
+  lookahead_rank: 64
+  lookahead_center: true
+  lookahead_cap: 2.0
+  lr_lora: 2.0e-5
+  lr_head: 1.0e-4
+  c005_warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  pack_token_budget: 10240
+  pair_singlepass_budget: 20480
+  eval_token_budget: 32768
+  pack_mode: varlen
+  adaptive_grad_ckpt: true
+  use_fast_lora: true
+  compile_hotspots: true
+  ddp_backend: gloo
+  arms:
+    m1_v24_causal_sm10:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.0
+    m1_v24_lookw2_sm10:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.0
+    m1_v24_causal_sm10_pref25:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.25
+    m1_v24_lookw2_sm10_pref25:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.25
+    cap_v24_causal_sm10:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.0
+    cap_v24_lookw2_sm10:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.0
+    cap_v24_causal_sm10_pref25:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.25
+    cap_v24_lookw2_sm10_pref25:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.25

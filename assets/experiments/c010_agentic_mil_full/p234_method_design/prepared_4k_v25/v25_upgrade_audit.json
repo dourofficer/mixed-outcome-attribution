@@ -1,0 +1,41 @@
+{
+  "standardize_version": "StandardizeV2.5",
+  "change": "Omit ONLY Captain AutoGen 'Select next speaker: ...' routing steps from TE-Cap eval, val_clean_te_cap_view, and Captain training data while keeping all n=85 TE-Cap traces and exact orig_step_map indices.",
+  "src_prep": "/export/home3/thanhdo/workspace/mixed-outcome-attribution/assets/experiments/c010_agentic_mil_full/p1e_scaled_clean_p1_push/prepared_4k_v24",
+  "dst_prep": "/export/home3/thanhdo/workspace/mixed-outcome-attribution/assets/experiments/c010_agentic_mil_full/p234_method_design/prepared_4k_v25",
+  "files": {
+    "eval_te_cap_v25.jsonl": {
+      "n_rows": 85,
+      "steps_before": 1746,
+      "steps_after": 1013,
+      "steps_removed": 733,
+      "gt_preserved": 81,
+      "gt_omitted_select_next_speaker": 4,
+      "omitted_gt_ids": [
+        "captain-runs-gaia__gaia_task_101_gpt-4o_0ggbb0dbj5p6",
+        "captain-runs-gaia__gaia_task_109_gpt-4o_0g5okd53v1ws",
+        "captain-runs-gaia__gaia_task_11_gpt-4o_r3ec5bwyqqts",
+        "captain-runs-gaia__gaia_task_22_gpt-4o_8i25tke0ajgs"
+      ]
+    },
+    "captain/val_clean_te_cap_view.jsonl": {
+      "n_rows": 440,
+      "steps_before": 10205,
+      "steps_after": 6113,
+      "steps_removed": 4092,
+      "gt_preserved": 0,
+      "gt_omitted_select_next_speaker": 0,
+      "omitted_gt_ids": []
+    },
+    "captain/clean_hybrid_75_25_fixed_dual.jsonl": {
+      "n_rows": 4000,
+      "steps_before": 57807,
+      "steps_after": 40149,
+      "steps_removed": 17658,
+      "gt_preserved": 0,
+      "gt_omitted_select_next_speaker": 0,
+      "omitted_gt_ids": []
+    }
+  },
+  "elapsed_sec": 4.08
+}

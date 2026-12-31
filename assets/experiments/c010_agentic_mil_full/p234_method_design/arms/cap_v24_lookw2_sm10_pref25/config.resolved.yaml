@@ -1,0 +1,291 @@
+setup:
+  dataset:
+  - id: trajectories_v31_m1_rc1_v1
+    sha256: 31bdef93e9509848f588317e765208d771383a99a23c608379971541fcd9738d
+    content:
+      name: Trajectories-v3.1-rc1 Magentic-One (5,266 Train + 400 Clean Mixed Val
+        + 100% RapidOCR)
+      system: magentic_one
+      synthetic_repo_root: ../multi-step-synthetic
+      export_dir: ../multi-step-synthetic/trajectories-v3.1-m1-rc1
+      train_jsonl: ../multi-step-synthetic/trajectories-v3.1-m1-rc1/train.jsonl
+      val_jsonl: ../multi-step-synthetic/trajectories-v3.1-m1-rc1/val_mixed_clean.jsonl
+      gaia_ab_jsonl: ../multi-step-synthetic/trajectories-v3.1-m1-rc1/gaia_ab_tagged.jsonl
+      manifest_json: ../multi-step-synthetic/trajectories-v3.1-m1-rc1/manifest.json
+      audit_json: ../multi-step-synthetic/trajectories-v3.1-m1-rc1/audit.json
+      dual_view: true
+      ocr_coverage: 1.0
+      eval_splits:
+      - ww_hc
+      - te_m1
+  - id: trajectories_v31_captain_rc1_v1
+    sha256: 9e8564491bb5689f76030d29f290b51de4112c69c02f427c180a0d06036c534a
+    content:
+      name: Trajectories-v3.1-rc1 CaptainAgent (6,000 Train + 400 Clean Mixed Val
+        + Clean TE-Cap View)
+      system: captain_agent
+      synthetic_repo_root: ../multi-step-synthetic
+      export_dir: ../multi-step-synthetic/trajectories-v3.1-captain-rc1
+      train_jsonl: ../multi-step-synthetic/trajectories-v3.1-captain-rc1/train.jsonl
+      val_jsonl: ../multi-step-synthetic/trajectories-v3.1-captain-rc1/val_mixed_clean.jsonl
+      gaia_ab_jsonl: ../multi-step-synthetic/trajectories-v3.1-captain-rc1/gaia_ab_tagged.jsonl
+      manifest_json: ../multi-step-synthetic/trajectories-v3.1-captain-rc1/manifest.json
+      audit_json: ../multi-step-synthetic/trajectories-v3.1-captain-rc1/audit.json
+      dual_view: true
+      has_te_cap_steps: true
+      eval_splits:
+      - ww_ag
+      - te_cap
+  - id: trajectories_v3_m1_v1
+    sha256: 69ff3118c5a7a5aad8c436338a2badf7726554584e53f452c7283500d14c5e0c
+    content:
+      name: Trajectories-v3 Magentic-One (Curated Train + Clean Mixed Val + RapidOCR)
+      hf_repo: nguyenthanhdo/trajectories-v3-m1
+      hf_sha: ac22f35455b8b6e0415da12407df6668938111b6
+      system: magentic_one
+      synthetic_repo_root: ../multi-step-synthetic
+      export_dir: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-m1
+      train_jsonl: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-m1/train.jsonl
+      val_jsonl: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-m1/val_mixed_clean.jsonl
+      gaia_ab_jsonl: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-m1/gaia_ab_tagged.jsonl
+      manifest_json: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-m1/manifest.json
+      audit_json: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-m1/audit.json
+      dual_view: false
+      eval_splits:
+      - ww_hc
+      - te_m1
+  - id: trajectories_v3_captain_v2
+    sha256: 905a1781a35419806fedccdf5a630b265c1c71cb5d2f2841b6d3972c3bc9828e
+    content:
+      name: Trajectories-v3 CaptainAgent v2 (Curated Train + Clean Mixed Val + Self-Contained
+        TE-Cap View)
+      hf_repo: nguyenthanhdo/trajectories-v3-captain
+      hf_sha: 503309932e5ceb5922ba372b87137eb7eaf8b34e
+      system: captain_agent
+      synthetic_repo_root: ../multi-step-synthetic
+      export_dir: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-captain
+      train_jsonl: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-captain/train.jsonl
+      val_jsonl: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-captain/val_mixed_clean.jsonl
+      gaia_ab_jsonl: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-captain/gaia_ab_tagged.jsonl
+      manifest_json: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-captain/manifest.json
+      audit_json: ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/curate_export_v3/trajectories-v3-captain/audit.json
+      dual_view: true
+      has_te_cap_steps: true
+      eval_splits:
+      - ww_ag
+      - te_cap
+  - id: trajectories_v31_captain_raw_noncode_v1
+    sha256: 6d4a9c3ca5b0cbaba8fbbed6985689fbba50f129da1521257d31706b9d72a019
+    content:
+      name: Frozen C004 Captain raw rollout directories for non-coding GAIA/AB top-up
+        (read-only)
+      rollout_roots:
+      - ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/captain_rollouts_v3/rollouts
+      - ../multi-step-synthetic/assets/experiments/c004_trajectories_v3_m1_captain/captain_env_pilot/rollouts
+      task_pool_dirs:
+      - ../multi-step-synthetic/data/task_sources/v3.1/captain_core
+      - ../multi-step-synthetic/data/task_sources/v3.0/captain_core
+      extra_leakage_files:
+      - ../multi-step-synthetic/data/task_sources/v1.0_full/gaia.jsonl
+      - ../multi-step-synthetic/data/task_sources/v1.0_full/assistantbench.jsonl
+      noncode_sources:
+      - dabench
+      - databench
+      - databench_xlsx
+      - dsqa
+      - frames
+      - kramabench
+      - musique
+      - qasper_pdf
+      - scibench
+      - taskcraft
+      - webwalkerqa
+  - id: agentic_eval_benchmarks_v2
+    sha256: aa29558ead7bd076f0ba47e850351f826eb691836153dac80e74909bfe93a68d
+    content:
+      name: Agentic OOD Failure Attribution Benchmarks v2 (StandardizeV2 + TE-M1 RapidOCR)
+      source: data/attribution
+      ocr_cache_te_m1: baselines/assets/te_m1_ocr_cache.json
+      standardization:
+        version: standardize_v2
+        obs_max_tokens: 1536
+        eval_max_seq_len: 48000
+        strip_html_metadata: true
+        strip_answer_reason_headers: true
+        anonymize_host_paths: true
+        strip_trailing_terminate: true
+        strip_harness_footers: true
+        strip_inline_base64: true
+        strip_wwhc_python_warnings: false
+        te_m1_fix_ledger_role: true
+        te_m1_dedup_toolcalls_obs: true
+        te_cap_drop_speaker_select: false
+      benchmarks:
+        ww_hc:
+          path: who_and_when/Who&When/Hand-Crafted
+          system: magentic_one
+          n_expected: 58
+          label_type: single_step
+        ww_ag:
+          path: who_and_when/Who&When/Algorithm-Generated
+          system: captain_agent
+          n_expected: 126
+          n_expected_recast124: 124
+          recast_excluded_ids:
+          - '14'
+          - '59'
+          label_type: single_step
+        te_m1:
+          paths:
+          - traceelephant/extracted/data/magentic-runs-gaia
+          - traceelephant/extracted/data/magentic-runs-assistant-bench
+          system: magentic_one
+          n_expected: 90
+          n_expected_gaia: 74
+          n_expected_ab: 16
+          label_type: single_step
+          note: skips invalid assistant_bench_task_26 ("none"); regex-parses "Step
+            36" (ab_28); injects RapidOCR + env obs diff
+        te_cap:
+          paths:
+          - traceelephant/extracted/data/captain-runs-gaia
+          - traceelephant/extracted/data/captain-runs-assistantbench
+          system: captain_agent
+          n_expected: 85
+          n_expected_gaia: 73
+          n_expected_ab: 12
+          label_type: single_step
+          note: attaches immediate Computer_terminal stdout diff + Conversation history
+            fallback; canonicalizes speaker-select turns
+      output_dir: assets/experiments/c010_agentic_mil_full/eval_suite_v2/eval_data
+  model:
+    id: qwen35_9b_lora_longctx_v3
+    sha256: 8f72e6d5f51ccaa6249ef75816d55915b4635cb1337e08b09557a427eebb7991
+    content:
+      name: Qwen3.5-9B bf16 text-only LoRA StandardizeV2.3 long-context (24k train
+        / 48k eval, 3072 step cap)
+      model_path: /export/home3/thanhdo/hub/Qwen/Qwen3.5-9B
+      dtype: bfloat16
+      max_seq_len: 24576
+      eval_max_seq_len: 48000
+      step_truncation:
+        mode: head_tail
+        head_ratio: 0.6
+        obs_max_tokens: 3072
+        reason_max_tokens: 3072
+        obs_agents:
+        - WebSurfer
+        - ComputerTerminal
+        - Computer_terminal
+        - FileSurfer
+        - user
+        - human
+        dynamic_shrink_to_fit: true
+      lora:
+        r: 16
+        alpha: 32
+        dropout: 0.05
+        target_modules:
+        - q_proj
+        - k_proj
+        - v_proj
+        - o_proj
+        - in_proj_qkv
+        - in_proj_z
+        - in_proj_a
+        - in_proj_b
+        - out_proj
+        - gate_proj
+        - up_proj
+        - down_proj
+  metric:
+    id: agentic_topk_hit_v1
+    sha256: bf15eb4d48c6461343d8fbc48ed7a3d251b9f61fd2a0c4be932d680052b2cd99
+    content:
+      name: Agentic Top-1 / Top-3 / Top-5 Hit Accuracy (single-step exact & MP-Bench
+        any-hit)
+      ks:
+      - 1
+      - 3
+      - 5
+      single_step_rule: exact match of ground-truth mistake_step in top-k predicted
+        steps
+      multi_step_rule: any-hit (counts as 1 if top-k predicted steps intersect ground-truth
+        error step set)
+      mp_bench_target_sets:
+      - maj2
+      - union
+      readouts:
+      - prob_drop
+      - first_error_post
+      - neg_logit
+params:
+  prepared_dir: assets/experiments/c010_agentic_mil_full/p234_method_design/prepared_4k_v25
+  train_seed: 20261228
+  num_epochs: 3
+  batch_size: 16
+  warmup_ratio: 0.1
+  max_grad_norm: 1.0
+  weight_decay: 0.05
+  init_head_bias: 0.0
+  interior_trim_steps: 2
+  kappa: 1.0
+  lookahead_rank: 64
+  lookahead_center: true
+  lookahead_cap: 2.0
+  lr_lora: 2.0e-05
+  lr_head: 0.0001
+  c005_warm_start_ckpt: assets/experiments/c005_discriminative_step_lora/mil_pooling_baselines/checkpoints/m3_mil_softmin_lse/ckpt_end.pt
+  pack_token_budget: 10240
+  pair_singlepass_budget: 20480
+  eval_token_budget: 32768
+  pack_mode: varlen
+  adaptive_grad_ckpt: true
+  use_fast_lora: true
+  compile_hotspots: true
+  ddp_backend: gloo
+  arms:
+    m1_v24_causal_sm10:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.0
+    m1_v24_lookw2_sm10:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.0
+    m1_v24_causal_sm10_pref25:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.25
+    m1_v24_lookw2_sm10_pref25:
+      system_key: m1
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.25
+    cap_v24_causal_sm10:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.0
+    cap_v24_lookw2_sm10:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.0
+    cap_v24_causal_sm10_pref25:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 0
+      lambda_prefix: 0.25
+    cap_v24_lookw2_sm10_pref25:
+      system_key: captain
+      kappa: 1.0
+      lookahead_window: 2
+      lookahead_rank: 64
+      lambda_prefix: 0.25
